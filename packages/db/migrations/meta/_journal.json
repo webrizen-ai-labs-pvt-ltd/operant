@@ -92,6 +92,13 @@
       "when": 1796075777399,
       "tag": "0012_quote_counter_offers",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796075793184,
+      "tag": "0013_business_logo",
+      "breakpoints": true
     }
   ]
 }
