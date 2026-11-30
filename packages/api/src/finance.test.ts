@@ -1,4 +1,4 @@
-import { allPermissions, ROLE_PRESETS } from "@operant/core";
+import { addMonths, allPermissions, ROLE_PRESETS, todayIn } from "@operant/core";
 import { invoices } from "@operant/db";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -301,14 +301,17 @@ describe("milestone billing", () => {
 
 describe("retainers", () => {
   it("issue on schedule, once per period", async () => {
-    await t.call("ace", "/finance/recurring", { clientId: client.bengaluru, name: "Monthly support", nextIssueDate: "2026-09-01", lines: [line(20_000)] });
+    // Starts two months back (in the org's time zone), whatever day the test runs.
+    const thisMonth = `${todayIn("Asia/Kolkata").slice(0, 7)}-01`;
+    const start = addMonths(thisMonth, -2);
+    await t.call("ace", "/finance/recurring", { clientId: client.bengaluru, name: "Monthly support", nextIssueDate: start, lines: [line(20_000)] });
     const list = await t.call<{ documents: { recurringId: string | null; issueDate: string }[] }>("ace", "/finance/documents?status=draft");
     const generated = list.json.documents.filter((d) => d.recurringId);
-    // Catches up: September and October.
-    expect(generated.map((d) => d.issueDate).sort()).toEqual(["2026-09-01", "2026-10-01"]);
+    // Catches up: two months ago, last month and this month.
+    expect(generated.map((d) => d.issueDate).sort()).toEqual([start, addMonths(start, 1), thisMonth]);
     await t.call("ace", "/finance/summary");
     const again = await t.call<{ documents: { recurringId: string | null }[] }>("ace", "/finance/documents?status=draft");
-    expect(again.json.documents.filter((d) => d.recurringId)).toHaveLength(2);
+    expect(again.json.documents.filter((d) => d.recurringId)).toHaveLength(3);
   });
 });
 
