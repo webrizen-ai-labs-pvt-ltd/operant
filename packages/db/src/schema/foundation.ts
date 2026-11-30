@@ -167,20 +167,60 @@ export const webhookReceipts = pgTable("webhook_receipts", {
   receivedAt: createdAt(),
 }).enableRLS();
 
-/* ---------- Offline edition only: local accounts ---------- */
+/* ---------- Email and password accounts (cloud: invited by an admin; offline: every account) ---------- */
 
+/**
+ * A person who signs in with an email and password instead of Webrizen SSO. Their member row's
+ * user_id is `local:<id>`. One account per email, in one organization.
+ */
 export const localUsers = pgTable(
   "local_users",
   {
     id: id(),
+    /** The organization they belong to (cloud). Null in the offline edition (one organization per install). */
+    orgId: uuid("org_id").references(() => orgs.id, { onDelete: "cascade" }),
     email: text("email").notNull(),
     name: text("name").notNull(),
-    passwordHash: text("password_hash").notNull(),
+    /** scrypt hash; null until they accept their invitation and choose a password. */
+    passwordHash: text("password_hash"),
+    /** Copied into the session JWT; bumping it signs them out everywhere (password change, reset). */
+    tokenVersion: integer("token_version").notNull().default(0),
+    lastSignInAt: timestamp("last_sign_in_at", { withTimezone: true }),
     disabledAt: timestamp("disabled_at", { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [uniqueIndex("local_users_email_key").on(sql`lower(${t.email})`)],
+).enableRLS();
+
+export const LOCAL_TOKEN_PURPOSES = ["invite", "reset"] as const;
+
+/** One-time links to set a password (invitation) or choose a new one (reset). Only the hash is stored. */
+export const localUserTokens = pgTable(
+  "local_user_tokens",
+  {
+    /** SHA-256 of the token; the raw token only travels in the emailed link. */
+    id: text("id").primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => localUsers.id, { onDelete: "cascade" }),
+    purpose: text("purpose", { enum: LOCAL_TOKEN_PURPOSES }).notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("local_user_tokens_user_idx").on(t.userId)],
+).enableRLS();
+
+/** Failed sign-ins and reset requests, for rate limiting. Keys look like `login:email:<email>` or `login:ip:<ip>`. */
+export const signInAttempts = pgTable(
+  "sign_in_attempts",
+  {
+    id: id(),
+    key: text("key").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("sign_in_attempts_key_idx").on(t.key, t.createdAt)],
 ).enableRLS();
 
 export const localSessions = pgTable(

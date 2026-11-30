@@ -102,6 +102,8 @@ export async function reconcileMembers(db: Db, orgId: string, snapshot: MemberSn
       .where(
         and(
           eq(members.orgId, orgId),
+          // Email and password accounts aren't in the identity provider's list: never remove them here.
+          sql`${members.userId} not like 'local:%'`,
           keep.length ? sql`${members.userId} <> all(${sql.param(keep)}::text[])` : sql`true`,
         ),
       );

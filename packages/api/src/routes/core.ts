@@ -4,6 +4,7 @@ import { and, desc, eq, ilike, isNull, lt, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { audit } from "../audit.ts";
+import { isPasswordUser } from "../password/service.ts";
 import type { AppEnv } from "../context.ts";
 import { requireOrg, requirePermission } from "../middleware.ts";
 import { likePattern, validate } from "../validate.ts";
@@ -17,7 +18,14 @@ export const coreRoutes = new Hono<AppEnv>()
     const terms: Terms = { ...DEFAULT_TERMS, ...(settings?.terms ?? {}) };
     return c.json({
       edition,
-      user: { id: viewer.userId, email: viewer.email, name: viewer.name, image: viewer.image },
+      user: {
+        id: viewer.userId,
+        email: viewer.email,
+        name: viewer.name,
+        image: viewer.image,
+        /** How they sign in: their Webrizen account, or an email and password set up in Operant. */
+        signIn: isPasswordUser(viewer.userId) ? "password" : "sso",
+      },
       org: {
         id: org.id,
         name: org.name,

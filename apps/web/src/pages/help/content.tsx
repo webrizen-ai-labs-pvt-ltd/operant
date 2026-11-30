@@ -240,7 +240,7 @@ export const ARTICLES: HelpArticle[] = [
                 <Ui>Add employee</Ui> adds someone's record. On its own, that doesn't let them sign in.
               </li>
               <li>
-                <Ui>Invite to Operant</Ui> on their profile emails them an invitation from Webrizen to their work email. They accept it, set up their Webrizen account, and can sign in; their profile links to them automatically. The directory shows who's <Ui>Invited</Ui>, whose invite expired (after 48 hours), and who isn't invited yet.
+                <Ui>Invite to Operant</Ui> on their profile invites them to sign in, one of two ways. <Ui>Webrizen account</Ui>: Webrizen emails them an invitation; they accept it, set up their Webrizen account, and can sign in. <Ui>Email & password</Ui>: Operant emails them a link to choose a password, and they sign in with their work email and that password. Either way their profile links to them automatically. The directory shows who's <Ui>Invited</Ui>, whose invite expired (after 7 days), and who isn't invited yet.
               </li>
               <li>
                 <Ui>Offboard</Ui> on a profile marks someone as having left. Their history stays.
@@ -703,10 +703,10 @@ export const ARTICLES: HelpArticle[] = [
       {
         id: "members",
         title: "Adding and removing people",
-        keywords: "invite member remove user add webrizen",
+        keywords: "invite member remove user add webrizen password email",
         body: (
           <P>
-            The easiest way: add them in the Directory with their work email, then click <Ui>Invite to Operant</Ui> on their profile and pick a role. Webrizen emails them; once they accept, they can sign in. You can also invite people from your Webrizen account (accounts.webrizen.com). Either way there's no Operant password: they sign in with their Webrizen account. When you remove someone in Webrizen, they lose access to Operant straight away.
+            The easiest way: add them in the Directory with their work email, then click <Ui>Invite to Operant</Ui> on their profile and pick a role. Webrizen emails them; once they accept, they can sign in. You can also invite people from your Webrizen account (accounts.webrizen.com). If they don't have a Webrizen account, choose <Ui>Email & password</Ui> when inviting: Operant emails them a link to choose a password, and they sign in on Operant's sign-in page with their work email. When you remove someone in Webrizen, or offboard them here, they lose access to Operant straight away.
           </P>
         ),
       },

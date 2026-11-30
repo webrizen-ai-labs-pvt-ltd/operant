@@ -25,7 +25,14 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export interface Me {
   edition: "cloud" | "offline";
-  user: { id: string; email: string; name: string; image: string | null };
+  user: {
+    id: string;
+    email: string;
+    name: string;
+    image: string | null;
+    /** How they sign in: their Webrizen account, or an Operant email and password. */
+    signIn: "sso" | "password";
+  };
   org: {
     id: string;
     name: string;
@@ -58,7 +65,7 @@ export function useMe() {
 export function useAuthConfig() {
   return useQuery({
     queryKey: ["auth-config"],
-    queryFn: () => api<{ sso: boolean; devAuth: boolean }>("/auth/config"),
+    queryFn: () => api<{ sso: boolean; devAuth: boolean; password?: boolean }>("/auth/config"),
     staleTime: Infinity,
   });
 }

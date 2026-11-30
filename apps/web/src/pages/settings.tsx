@@ -1,11 +1,12 @@
 import { can, PILLARS, type Pillar, type TermKey } from "@operant/core";
-import { Avatar, Badge, Button, ButtonGroup, ButtonGroupItem, Card, cn, Input, Label, ToggleBase } from "@operant/ui";
+import { Avatar, Badge, Button, ButtonGroup, ButtonGroupItem, Card, cn, Field, Input, Label, ToggleBase } from "@operant/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Moon, Sun, SunMoon } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "../components/app-shell.tsx";
-import { api, type Me } from "../lib/api.ts";
+import { ApiError, api, type Me } from "../lib/api.ts";
+import { useViewer } from "../lib/viewer.ts";
 import { MAIN_NAV } from "../lib/nav.ts";
 import { useTheme } from "../lib/theme.ts";
 
@@ -303,6 +304,7 @@ function dayLabel(day: string) {
 }
 
 export function PreferencesPage() {
+  const me = useViewer();
   const [pref, setPref] = useTheme();
   const options = [
     { key: "dark", label: "Dark", icon: Moon, preview: "bg-[#0c0e12]" },
@@ -336,6 +338,56 @@ export function PreferencesPage() {
           ))}
         </div>
       </Card>
+      {me.user.signIn === "password" ? <ChangePasswordCard /> : null}
     </div>
+  );
+}
+
+/** For email and password accounts. Other devices are signed out; this one stays signed in. */
+function ChangePasswordCard() {
+  const me = useViewer();
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const change = useMutation({
+    mutationFn: () => api("auth/password/change", { method: "POST", body: JSON.stringify({ current, password: next }) }),
+    onSuccess: () => {
+      toast.success("Password changed. You've been signed out on other devices.");
+      setCurrent("");
+      setNext("");
+      setConfirm("");
+    },
+    onError: (e) => toast.error(e instanceof ApiError ? (e.issues?.[0]?.message ?? e.message) : e.message),
+  });
+  const mismatch = confirm.length > 0 && next !== confirm;
+
+  return (
+    <Card className="p-6">
+      <h2 className="text-lg font-bold">Password</h2>
+      <p className="mt-1 text-sm text-tertiary">You sign in with your email and a password. Changing it signs you out on your other devices.</p>
+      <form
+        className="mt-4 grid max-w-sm gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!mismatch) change.mutate();
+        }}
+      >
+        <input type="email" autoComplete="username" value={me.user.email} readOnly hidden />
+        <Field label="Current password">
+          <Input type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} required />
+        </Field>
+        <Field label="New password" hint="At least 10 characters.">
+          <Input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} minLength={10} required />
+        </Field>
+        <Field label="Type it again" error={mismatch ? "The two passwords don't match." : null}>
+          <Input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required />
+        </Field>
+        <div>
+          <Button type="submit" variant="primary" disabled={change.isPending || !current || next.length < 10 || mismatch}>
+            {change.isPending ? "Saving…" : "Change password"}
+          </Button>
+        </div>
+      </form>
+    </Card>
   );
 }

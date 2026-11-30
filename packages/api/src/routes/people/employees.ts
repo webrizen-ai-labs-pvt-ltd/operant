@@ -5,6 +5,7 @@ import {
   EMPLOYMENT_TYPES,
   employees,
   leaveRequests,
+  localUsers,
   members,
   onboardingRuns,
   roles,
@@ -392,6 +393,13 @@ export const employeeRoutes = new Hono<AppEnv>()
         .set({ status: "blocked", updatedAt: new Date() })
         .where(and(eq(members.orgId, org.id), eq(members.status, "active"), linked, sql`not (${members.roles} && array['owner','admin']::text[])`))
         .returning({ email: members.email });
+      // An email and password account (and any open invitation to set one) stops working too.
+      if (row.workEmail) {
+        await db
+          .update(localUsers)
+          .set({ disabledAt: new Date() })
+          .where(and(eq(localUsers.orgId, org.id), sql`lower(${localUsers.email}) = lower(${row.workEmail})`));
+      }
       // Optionally take them out of the Webrizen organization too (every app). Best effort.
       let removal: { ok: boolean; message?: string } | null = null;
       const email = row.workEmail ?? blocked[0]?.email;

@@ -21,6 +21,7 @@ import { financePublicRoutes } from "./finance/public-routes.ts";
 import { financeSetupRoutes } from "./finance/setup-routes.ts";
 import { portalClientRoutes } from "./portal/client-routes.ts";
 import { portalStaffRoutes } from "./portal/staff-routes.ts";
+import { passwordAuthRoutes, passwordInviteRoutes } from "./password/routes.ts";
 
 /**
  * Pillar routes. One group so the organization check runs once per request
@@ -49,7 +50,9 @@ const pillars = new Hono<AppEnv>()
   // Settings → Email
   .route("/", emailRoutes)
   // Settings → Roles & access
-  .route("/", roleRoutes);
+  .route("/", roleRoutes)
+  // People → invite with an email and password
+  .route("/", passwordInviteRoutes);
 
 export type { ActiveOrg, ApiDeps, AppEnv, DirectoryInviter } from "./context.ts";
 export { audit } from "./audit.ts";
@@ -61,6 +64,7 @@ export { consoleMailer, noopRealtime } from "./adapters/noop.ts";
 export { MemoryRealtime } from "./adapters/memory-realtime.ts";
 export { createSecretBox, type SecretBox } from "./secrets.ts";
 export { runFinanceJobs } from "./finance/service.ts";
+export { isPasswordUser, type PasswordAccount, passwordSessionValid } from "./password/service.ts";
 
 /**
  * The edition-agnostic API, mounted at /api/v1. Each edition wraps it with its
@@ -80,6 +84,8 @@ export function createApi(deps: ApiDeps) {
     .route("/", financePublicRoutes)
     // The client portal: its own email-code sign-in, scoped to one organization.
     .route("/", portalClientRoutes)
+    // Email and password sign-in (each edition writes the session through deps.passwordSessions).
+    .route("/", passwordAuthRoutes)
     .route("/", pillars);
 
   app.onError((err, c) => {

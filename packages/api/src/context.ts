@@ -1,5 +1,7 @@
 import type { Edition, EmailDomains, FileStore, Mailer, Realtime, SmtpConfig, Viewer } from "@operant/core";
 import type { Db } from "@operant/db";
+import type { Context } from "hono";
+import type { PasswordAccount } from "./password/service.ts";
 import type { SecretBox } from "./secrets.ts";
 
 /** Everything an edition must provide to run the API. */
@@ -23,6 +25,10 @@ export interface ApiDeps {
   directory?: DirectoryInviter;
   /** Resolve the signed-in viewer from the request (cookie session), or null. */
   resolveViewer(req: Request): Promise<Viewer | null>;
+  /** Starts a session for someone who signed in with their email and password. Missing where that isn't offered. */
+  passwordSessions?: {
+    start(c: Context, account: PasswordAccount): Promise<void>;
+  };
 }
 
 export interface ActiveOrg {

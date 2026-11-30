@@ -7,6 +7,7 @@ import {
   LocalFileStore,
   localFileRoutes,
   MemoryRealtime,
+  passwordSessionValid,
   reconcileMembers,
   runFinanceJobs,
   type ApiDeps,
@@ -25,6 +26,7 @@ import {
   clearSession,
   deriveKey,
   readSession,
+  SESSION_MAX_AGE,
   type SessionData,
   takeTx,
   writeSession,
@@ -88,6 +90,19 @@ export async function createCloudApp(env: Env) {
     emailDomains: env.RESEND_API_KEY ? new ResendDomains(env.RESEND_API_KEY) : undefined,
     smtp: smtpMailer,
     resolveViewer: async (req) => viewers.get(req) ?? null,
+    // Email and password sign-in: the same encrypted JWT cookie as SSO, with no Webrizen tokens (D40).
+    passwordSessions: {
+      async start(c, account) {
+        const session: SessionData = {
+          user: { id: account.userId, email: account.email, name: account.name, image: null },
+          org: { ...account.org, roles: [], permissions: {}, useOrgRole: true },
+          expiresAt: Math.floor(Date.now() / 1000) + SESSION_MAX_AGE,
+          method: "password",
+          tokenVersion: account.tokenVersion,
+        };
+        await writeSession(c, session, key, secure);
+      },
+    },
   };
   const api = createApi(apiDeps);
 
@@ -130,13 +145,18 @@ export async function createCloudApp(env: Env) {
         clearSession(c);
       }
     }
+    // A password session ends when the password changes or the account is turned off.
+    if (session?.method === "password" && !(await passwordSessionValid(db, session.user.id, session.tokenVersion))) {
+      session = null;
+      clearSession(c);
+    }
     viewers.set(c.req.raw, session ? toViewer(session) : null);
     await next();
   });
 
   /* ---------------- Auth ---------------- */
 
-  app.get("/auth/config", (c) => c.json({ sso: env.ssoConfigured, devAuth: env.devAuth }));
+  app.get("/auth/config", (c) => c.json({ sso: env.ssoConfigured, devAuth: env.devAuth, password: true }));
 
   app.get("/auth/login", async (c) => {
     const returnTo = safeReturnTo(c.req.query("returnTo"));

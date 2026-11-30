@@ -12,6 +12,10 @@ export interface SessionData {
   idToken?: string;
   /** Access token expiry, unix seconds. */
   expiresAt: number;
+  /** "password": signed in with an Operant email and password (no Webrizen tokens). Absent for Webrizen SSO. */
+  method?: "password";
+  /** Password sessions: the account's token version at sign-in. A password change or reset bumps it, ending this session. */
+  tokenVersion?: number;
 }
 
 export const SESSION_COOKIE = "heph_session";

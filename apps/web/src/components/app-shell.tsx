@@ -185,7 +185,8 @@ function AccountMenu({ me }: { me: Me }) {
             <span className="block truncate text-xs capitalize text-tertiary">{me.org.roleName ?? (me.org.roles.join(", ") || "member")}</span>
           </span>
         </div>
-        {me.edition === "cloud" ? (
+        {/* Password accounts belong to one organization; switching goes through Webrizen. */}
+        {me.edition === "cloud" && me.user.signIn === "sso" ? (
           <DropdownMenuItem onSelect={() => signIn("/")}>
             <ArrowLeftRight />
             Switch organization
