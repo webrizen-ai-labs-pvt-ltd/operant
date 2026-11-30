@@ -277,7 +277,7 @@ export async function emailReceipt(deps: ApiDeps, quote: Invoice, payment: Payme
     signOff: `Thank you,\n${seller}`,
     footnote: settings.email ? `Questions? Just reply to this email to reach ${seller}.` : undefined,
   });
-  return deliver(deps.mailer, { to: client.email, subject: `Receipt ${payment.receiptNumber} from ${seller}`, html, text, replyTo: settings.email });
+  return sendAsOrg(deps, quote.orgId, { to: client.email, subject: `Receipt ${payment.receiptNumber} from ${seller}`, html, text, replyTo: settings.email });
 }
 
 export const docLabel = (kind: Invoice["kind"]) => ({ quote: "Quote", invoice: "Invoice", credit_note: "Credit note" })[kind];
