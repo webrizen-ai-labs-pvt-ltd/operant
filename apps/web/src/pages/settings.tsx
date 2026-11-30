@@ -1,11 +1,12 @@
-import { can, PILLARS, type Pillar, type TermKey } from "@operant/core";
-import { Avatar, Badge, Button, ButtonGroup, ButtonGroupItem, Card, cn, Input, Label, ToggleBase } from "@operant/ui";
+import { can, INDIAN_STATES, isValidGstin, PILLARS, type Pillar, stateOfGstin, type TermKey } from "@operant/core";
+import { Avatar, Badge, Button, ButtonGroup, ButtonGroupItem, Card, cn, Field, Input, Label, Select, Textarea, ToggleBase } from "@operant/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Moon, Sun, SunMoon } from "lucide-react";
-import { useState } from "react";
+import { Check, ImageUp, Moon, Pencil, Sun, SunMoon, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "../components/app-shell.tsx";
 import { api, type Me } from "../lib/api.ts";
+import { FINANCE_KEYS, useFinanceSettings } from "../lib/finance.ts";
 import { MAIN_NAV } from "../lib/nav.ts";
 import { useTheme } from "../lib/theme.ts";
 
@@ -16,10 +17,38 @@ export function OrgSettingsPage({ me }: { me: Me }) {
   const [pillars, setPillars] = useState<Pillar[]>(me.settings.enabledPillars);
   const [workWeek, setWorkWeek] = useState<number[]>(me.settings.workWeek);
 
+  // Business details are the ones printed on invoices, receipts and quotes (shared with Finance settings).
+  const { data: finance } = useFinanceSettings();
+  const [details, setDetails] = useState<BusinessDetails | null>(null);
+  useEffect(() => {
+    if (finance && !details) {
+      const f = finance.settings;
+      setDetails({ legalName: f.legalName ?? "", logo: f.logo ?? null, gstin: f.gstin ?? "", stateCode: f.stateCode ?? "", address: f.address ?? "", email: f.email ?? "", phone: f.phone ?? "" });
+    }
+  }, [finance, details]);
+  const gstinValid = !details?.gstin || isValidGstin(details.gstin);
+  const [editingName, setEditingName] = useState(false);
+
   const save = useMutation({
-    mutationFn: () => api("settings", { method: "PATCH", body: JSON.stringify({ terms, enabledPillars: pillars, workWeek }) }),
+    mutationFn: async () => {
+      await api("settings", { method: "PATCH", body: JSON.stringify({ terms, enabledPillars: pillars, workWeek }) });
+      if (details) {
+        await api("finance/settings", {
+          method: "PATCH",
+          body: JSON.stringify({
+            legalName: details.legalName.trim() || null,
+            logo: details.logo,
+            gstin: details.gstin || null,
+            stateCode: details.stateCode || null,
+            address: details.address.trim() || null,
+            email: details.email.trim() || null,
+            phone: details.phone.trim() || null,
+          }),
+        });
+      }
+    },
     onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: ["me"] });
+      await Promise.all([qc.invalidateQueries({ queryKey: ["me"] }), ...FINANCE_KEYS.map((k) => qc.invalidateQueries({ queryKey: [k] }))]);
       toast.success("Settings saved");
     },
     onError: (e) => toast.error(e.message),
@@ -46,7 +75,43 @@ export function OrgSettingsPage({ me }: { me: Me }) {
           </div>
           <Badge className="ml-auto">{me.settings.currency}</Badge>
         </div>
+        {details ? (
+          <div className="mt-5 border-t border-secondary pt-4">
+            {editingName ? (
+              <div className="flex flex-wrap items-end gap-2">
+                <Field label="Name on invoices, quotes and receipts" hint="Your registered business name. Leave blank to use the organization name." className="min-w-0 flex-1">
+                  <Input
+                    value={details.legalName}
+                    onChange={(e) => setDetails({ ...details, legalName: e.target.value })}
+                    onKeyDown={(e) => e.key === "Enter" && setEditingName(false)}
+                    placeholder={me.org.name}
+                    maxLength={200}
+                    autoFocus
+                  />
+                </Field>
+                <Button className="mb-6" onClick={() => setEditingName(false)}>
+                  <Check /> Done
+                </Button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs text-tertiary">Name on invoices, quotes and receipts</div>
+                  <div className="truncate font-medium">{details.legalName.trim() || me.org.name}</div>
+                </div>
+                {canManage ? (
+                  <Button size="sm" variant="secondary" onClick={() => setEditingName(true)}>
+                    <Pencil /> Edit
+                  </Button>
+                ) : null}
+              </div>
+            )}
+            <p className="mt-2 text-xs text-tertiary">The organization name above comes from your Webrizen account. Changes here are saved with Save changes.</p>
+          </div>
+        ) : null}
       </Card>
+
+      {details ? <BusinessDetailsCard details={details} onChange={setDetails} canManage={canManage} gstinValid={gstinValid} /> : null}
 
       <Card className="p-6">
         <h2 className="text-lg font-bold">Pillars</h2>
@@ -126,13 +191,167 @@ export function OrgSettingsPage({ me }: { me: Me }) {
 
       {canManage ? (
         <div className="flex justify-end">
-          <Button variant="primary" onClick={() => save.mutate()} disabled={save.isPending}>
+          <Button variant="primary" onClick={() => save.mutate()} disabled={save.isPending || !gstinValid}>
             {save.isPending ? "Saving…" : "Save changes"}
           </Button>
         </div>
       ) : (
         <p className="text-sm text-tertiary">You need the settings permission to change these.</p>
       )}
+    </div>
+  );
+}
+
+interface BusinessDetails {
+  /** The business name printed on documents; blank uses the organization name. */
+  legalName: string;
+  /** Data URL, or null for no logo. */
+  logo: string | null;
+  gstin: string;
+  stateCode: string;
+  address: string;
+  email: string;
+  phone: string;
+}
+
+/** GST number, address and contact details: printed on every invoice, receipt and quote. */
+function BusinessDetailsCard({
+  details,
+  onChange,
+  canManage,
+  gstinValid,
+}: {
+  details: BusinessDetails;
+  onChange: (d: BusinessDetails) => void;
+  canManage: boolean;
+  gstinValid: boolean;
+}) {
+  const set = (k: Exclude<keyof BusinessDetails, "logo" | "legalName">, v: string) => {
+    const next = { ...details, [k]: v };
+    // A GSTIN's first two digits are the state.
+    if (k === "gstin" && v && isValidGstin(v)) next.stateCode = stateOfGstin(v);
+    onChange(next);
+  };
+  return (
+    <Card className="p-6">
+      <h2 className="text-lg font-bold">Business details</h2>
+      <p className="mt-1 text-sm text-tertiary">Printed on your invoices, receipts and quotes. Also editable in Finance settings.</p>
+      <LogoField logo={details.logo} onChange={(logo) => onChange({ ...details, logo })} canManage={canManage} />
+      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+        <Field
+          label="GST number (optional)"
+          error={gstinValid ? null : "That GST number isn't valid"}
+          hint={details.gstin && gstinValid ? INDIAN_STATES[stateOfGstin(details.gstin)] : "Leave blank if you aren't GST-registered. Invoices then go out without GST."}
+        >
+          <Input
+            value={details.gstin}
+            onChange={(e) => set("gstin", e.target.value.toUpperCase().replace(/\s/g, "").slice(0, 15))}
+            disabled={!canManage}
+            className="font-mono"
+            placeholder="27AAPFU0939F1ZV"
+          />
+        </Field>
+        <Field label="State" hint="Taken from your GST number when set">
+          <Select value={details.stateCode} onChange={(e) => set("stateCode", e.target.value)} disabled={!canManage || Boolean(details.gstin && gstinValid)}>
+            <option value="">Choose your state</option>
+            {Object.entries(INDIAN_STATES).map(([code, name]) => (
+              <option key={code} value={code}>
+                {name}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Address" className="sm:col-span-2">
+          <Textarea value={details.address} onChange={(e) => set("address", e.target.value)} disabled={!canManage} className="min-h-16" maxLength={500} placeholder="Street, city, PIN code" />
+        </Field>
+        <Field label="Contact email" hint="Shown on invoices; client replies come here">
+          <Input type="email" value={details.email} onChange={(e) => set("email", e.target.value)} disabled={!canManage} maxLength={254} />
+        </Field>
+        <Field label="Contact phone">
+          <Input type="tel" value={details.phone} onChange={(e) => set("phone", e.target.value)} disabled={!canManage} maxLength={32} />
+        </Field>
+      </div>
+    </Card>
+  );
+}
+
+/** Largest logo we keep, as base64 characters (the server allows a little more). */
+const MAX_LOGO_CHARS = 380_000;
+
+/**
+ * Shrink an image to fit 600 × 240 (plenty for a document header) and encode it as PNG,
+ * or WebP when the PNG would be too large. Returns null if it can't be made small enough.
+ */
+async function prepareLogo(file: File): Promise<string | null> {
+  const url = URL.createObjectURL(file);
+  try {
+    // onload rather than decode(): decode() never settles for detached images in some browsers.
+    const img = new Image();
+    await new Promise((resolve, reject) => {
+      img.onload = resolve;
+      img.onerror = reject;
+      img.src = url;
+    });
+    const scale = Math.min(1, 600 / img.naturalWidth, 240 / img.naturalHeight);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
+    for (const [type, quality] of [["image/png", undefined], ["image/webp", 0.9], ["image/webp", 0.75]] as const) {
+      const data = canvas.toDataURL(type, quality);
+      if (data.startsWith(`data:${type}`) && data.length <= MAX_LOGO_CHARS) return data;
+    }
+    return null;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function LogoField({ logo, onChange, canManage }: { logo: string | null; onChange: (logo: string | null) => void; canManage: boolean }) {
+  const input = useRef<HTMLInputElement>(null);
+  const pick = async (file: File | undefined) => {
+    if (!file) return;
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+      toast.error("Upload a PNG, JPEG or WebP image");
+      return;
+    }
+    try {
+      const data = await prepareLogo(file);
+      if (data) onChange(data);
+      else toast.error("That image is too detailed to use as a logo. Try a simpler or smaller one.");
+    } catch {
+      toast.error("Couldn't read that image");
+    }
+  };
+  return (
+    <div className="mt-4 flex flex-wrap items-center gap-4">
+      <div className="flex h-20 w-48 items-center justify-center rounded-xl bg-white p-2 ring-1 ring-secondary">
+        {logo ? <img src={logo} alt="Company logo" className="max-h-full max-w-full object-contain" /> : <span className="text-xs text-[#8a8178]">No logo</span>}
+      </div>
+      <div className="space-y-2">
+        <div className="text-sm font-medium text-secondary">Company logo</div>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="secondary" disabled={!canManage} onClick={() => input.current?.click()}>
+            <ImageUp /> {logo ? "Replace" : "Upload logo"}
+          </Button>
+          {logo ? (
+            <Button size="sm" variant="ghost" disabled={!canManage} onClick={() => onChange(null)}>
+              <Trash2 /> Remove
+            </Button>
+          ) : null}
+        </div>
+        <p className="text-xs text-tertiary">PNG, JPEG or WebP. A wide logo on a transparent or white background prints best.</p>
+      </div>
+      <input
+        ref={input}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        className="hidden"
+        onChange={(e) => {
+          void pick(e.target.files?.[0]);
+          e.target.value = "";
+        }}
+      />
     </div>
   );
 }

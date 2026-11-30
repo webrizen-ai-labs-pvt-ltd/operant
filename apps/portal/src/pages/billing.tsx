@@ -2,6 +2,7 @@ import { INDIAN_STATES, isValidGstin, stateOfGstin } from "@operant/core";
 import { Badge, Button, Dialog, DialogContent, Field, Input, Select, Skeleton, Textarea } from "@operant/ui";
 import { ExternalLink, ReceiptText } from "lucide-react";
 import { useState } from "react";
+import { QuoteAnswer } from "../components/quote-answer.tsx";
 import { PageTitle, Section, SignedIn, useSlug } from "../components/shell.tsx";
 import { api, longDate, type Me, money, useAction, useBilling, useMe } from "../lib/api.ts";
 
@@ -121,8 +122,10 @@ export function BillingPage() {
                             Paid
                           </Badge>
                         ) : d.kind === "quote" ? (
-                          <Badge tone={d.status === "accepted" ? "people" : d.status === "declined" ? "danger" : "brand"} pill>
-                            {d.status === "sent" ? "Waiting for you" : d.status[0]!.toUpperCase() + d.status.slice(1)}
+                          <Badge tone={d.status === "accepted" || d.status === "partially_paid" ? "people" : d.status === "declined" ? "danger" : "brand"} pill>
+                            {d.status === "void" && d.counterOffer?.status === "approved"
+                              ? "Replaced at your price"
+                              : ({ sent: "Waiting for you", accepted: "Accepted", partially_paid: "Part paid", declined: "Declined", void: "Cancelled" }[d.status] ?? d.status)}
                           </Badge>
                         ) : null}
                       </div>
@@ -131,12 +134,17 @@ export function BillingPage() {
                         {unpaid && d.dueDate ? ` · due ${longDate(d.dueDate)}` : ""}
                       </div>
                     </div>
-                    <span className="font-mono text-sm">{money(unpaid ? balance : d.total, d.currency)}</span>
+                    <span className="font-mono text-sm">{money(unpaid || d.status === "partially_paid" ? balance : d.total, d.currency)}</span>
                     <Button size="sm" variant={unpaid ? "primary" : "secondary"} asChild>
                       <a href={d.url} target="_blank" rel="noreferrer">
                         {unpaid ? "View and pay" : "View"} <ExternalLink />
                       </a>
                     </Button>
+                    {d.kind === "quote" && (d.status === "sent" || d.counterOffer?.status === "pending" || d.counterOffer?.status === "rejected") ? (
+                      <div className="basis-full">
+                        <QuoteAnswer slug={slug} quote={d} compact />
+                      </div>
+                    ) : null}
                   </li>
                 );
               })}

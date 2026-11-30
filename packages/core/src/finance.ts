@@ -165,6 +165,26 @@ export function documentNumber(prefix: string, date: string, seq: number): strin
   return n.length <= 16 ? n : `${prefix.slice(0, Math.max(1, 16 - n.length + prefix.length))}/${financialYear(date)}/${String(seq).padStart(4, "0")}`;
 }
 
+/**
+ * The GST contained in a payment received against a quote, for its receipt voucher
+ * (CGST Rules, rule 50): the quote's tax in proportion to the amount. It's worked out on the
+ * running total received, so once the quote is fully paid its receipts add up exactly to the
+ * quote's tax, which the final invoice then carries.
+ */
+export function receiptTax(quote: { total: number; cgst: number; sgst: number; igst: number }, paidBefore: number, amount: number) {
+  const upTo = (paid: number) => {
+    if (quote.total <= 0 || paid >= quote.total) return { cgst: quote.cgst, sgst: quote.sgst, igst: quote.igst };
+    const share = (tax: number) => Math.round((tax * paid) / quote.total);
+    return { cgst: share(quote.cgst), sgst: share(quote.sgst), igst: share(quote.igst) };
+  };
+  const before = upTo(paidBefore);
+  const after = upTo(paidBefore + amount);
+  const cgst = after.cgst - before.cgst;
+  const sgst = after.sgst - before.sgst;
+  const igst = after.igst - before.igst;
+  return { taxable: amount - cgst - sgst - igst, cgst, sgst, igst };
+}
+
 /** ₹1,23,456.78 style (Indian digit grouping). */
 export function formatMoney(paise: number, currency = "INR"): string {
   return new Intl.NumberFormat(currency === "INR" ? "en-IN" : "en-US", { style: "currency", currency, minimumFractionDigits: 2 }).format(paise / 100);
@@ -259,4 +279,27 @@ export function emiSchedule(opts: { principal: number; annualRatePct: number; co
     rows.push({ seq: k + 1, dueDate: addMonths(firstDueDate, k * months), principal: part, interest, balanceAfter: balance });
   }
   return { emi: Math.round(emi), rows, totalInterest: rows.reduce((a, r) => a + r.interest, 0) };
+}
+
+/**
+ * Reprice lines so the document totals exactly `target` (a price agreed with the client,
+ * including GST): every unit price is scaled by the same factor, and the few paise that
+ * rounding leaves over are settled on the last line sold as a single unit.
+ */
+export function scaleLinesToTotal<L extends LineInput>(lines: L[], supply: SupplyType, opts: { roundOff?: boolean }, target: number): L[] {
+  const current = computeTotals(lines, supply, opts).total;
+  if (current <= 0 || target <= 0) return lines;
+  const out = lines.map((l) => ({ ...l, unitPrice: Math.max(0, Math.round((l.unitPrice * target) / current)) }));
+  let i = out.length - 1;
+  while (i >= 0 && Number(out[i]!.quantity) !== 1) i--;
+  if (i < 0) return out;
+  for (let pass = 0; pass < 6; pass++) {
+    const diff = target - computeTotals(out, supply, opts).total;
+    if (diff === 0) break;
+    const l = out[i]!;
+    const perPaisa = (1 - (l.discountPct ?? 0) / 100) * (1 + (supply === "export" ? 0 : l.taxRate / 100));
+    const step = Math.round(diff / perPaisa) || Math.sign(diff);
+    out[i] = { ...l, unitPrice: Math.max(0, l.unitPrice + step) };
+  }
+  return out;
 }
