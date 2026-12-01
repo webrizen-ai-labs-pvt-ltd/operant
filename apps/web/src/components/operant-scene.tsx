@@ -3,10 +3,10 @@ import { useEffect, useRef, useState } from "react";
 
 /*
  * The sign-in scene: Operant's mark (three pebbles) as polished obsidian, raymarched in WebGL
- * (no libraries, so the page's script policy stays 'self'). The pebbles fall into place on load,
- * lean toward the cursor (gravity) and spring back; dragging turns the mark; a click sends a
- * ripple through the dot field and knocks the pebbles. People who prefer reduced motion get a
- * still mark that still answers clicks and drags.
+ * (no libraries, so the page's script policy stays 'self'). The mark fades in from a soft blur,
+ * leans toward the cursor (gravity) and springs back; dragging turns it; a click sends a ripple
+ * through the smoke and knocks the pebbles. Low-powered devices, and people who turn the
+ * animation off, get one still frame instead.
  */
 
 /*
@@ -33,12 +33,12 @@ precision highp float;
 uniform vec2 uRes;
 uniform float uTime;
 uniform vec4 uBodies[3];
-uniform mat3 uRot;
 uniform mat3 uInvRot;
 uniform vec2 uMouse;
 uniform float uMouseOn;
 uniform vec4 uRipples[${MAX_RIPPLES}];
 uniform float uReveal;
+uniform float uBlur;
 
 // Colours are linear light (the shader converts to the screen at the end).
 const vec3 INK = vec3(0.0026, 0.0029, 0.0044);
@@ -227,14 +227,19 @@ void main() {
     float t = max(-b - sqrt(disc), 0.0);
     float tEnd = -b + sqrt(disc);
     bool hit = false;
+    float minD = 1e3, tMin = t;
     for (int i = 0; i < 90; i++) {
       float d = map(ro + rd * t);
+      if (d < minD) { minD = d; tMin = t; }
       if (d < 0.0008) { hit = true; break; }
       t += d * 0.9;
       if (t > tEnd) break;
     }
-    if (hit) {
-      vec3 p = ro + rd * t;
+    // Coming into focus: while uBlur > 0 the mark spreads softly past its outline.
+    float soft = uBlur > 0.0 ? 1.0 - smoothstep(0.0, uBlur, minD) : 0.0;
+    float cover = hit ? 1.0 : soft * soft;
+    if (cover > 0.0) {
+      vec3 p = ro + rd * (hit ? t : tMin);
       vec3 n = normalAt(p);
       vec3 v = -rd;
       float ndv = max(dot(n, v), 0.0);
@@ -250,7 +255,9 @@ void main() {
       vec3 surf = base * ao + refl * mix(0.045, 1.0, fres) * ao;
       surf += EMBER * pow(1.0 - ndv, 4.0) * 0.12;
       surf += vec3(0.75, 0.78, 0.85) * pow(1.0 - ndv, 5.0) * 0.22;
-      col = mix(col, surf, uReveal);
+      // Out of focus, crisp highlights melt into a soft sheen.
+      surf = mix(surf, vec3(0.02, 0.02, 0.026) + refl * 0.05, clamp(uBlur * 2.5, 0.0, 1.0));
+      col = mix(col, surf, cover * uReveal);
     }
   }
 
@@ -285,16 +292,44 @@ function compile(gl: WebGLRenderingContext, type: number, src: string) {
   return s;
 }
 
-export function OperantScene({ className, onInteract }: { className?: string; onInteract?: () => void }) {
+/** Graphics drawn by the processor instead of a graphics card: too slow for this scene. */
+function softwareRenderer(gl: WebGLRenderingContext) {
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  const name = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : "";
+  return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(name);
+}
+
+const ENTRANCE_SECONDS = 1.6;
+/** The moment the still scene shows: the smoke has had time to form. */
+const STILL_TIME = 6;
+
+/**
+ * animated: the full scene. Otherwise one still frame, drawn once (and again on resize), with
+ * nothing running afterwards. onTooSlow fires when this device can't keep up, so the page can
+ * switch to the still scene.
+ */
+export function OperantScene({
+  className,
+  animated,
+  onInteract,
+  onTooSlow,
+}: {
+  className?: string;
+  animated: boolean;
+  onInteract?: () => void;
+  onTooSlow?: () => void;
+}) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [failed, setFailed] = useState(false);
   const interactRef = useRef(onInteract);
   interactRef.current = onInteract;
+  const slowRef = useRef(onTooSlow);
+  slowRef.current = onTooSlow;
 
   useEffect(() => {
     const canvas = canvasRef.current!;
-    const gl = canvas.getContext("webgl", { antialias: false, alpha: false, powerPreference: "high-performance" });
-    if (!gl) {
+    const gl = canvas.getContext("webgl", { antialias: false, alpha: false, powerPreference: animated ? "high-performance" : "low-power" });
+    if (!gl || softwareRenderer(gl)) {
       setFailed(true);
       return;
     }
@@ -319,38 +354,63 @@ export function OperantScene({ className, onInteract }: { className?: string; on
     gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
     const u = (name: string) => gl.getUniformLocation(program, name);
     const loc = {
-      res: u("uRes"), time: u("uTime"), bodies: u("uBodies"), rot: u("uRot"), inv: u("uInvRot"),
-      mouse: u("uMouse"), mouseOn: u("uMouseOn"), ripples: u("uRipples"), reveal: u("uReveal"),
+      res: u("uRes"), time: u("uTime"), bodies: u("uBodies"), inv: u("uInvRot"), mouse: u("uMouse"),
+      mouseOn: u("uMouseOn"), ripples: u("uRipples"), reveal: u("uReveal"), blur: u("uBlur"),
     };
 
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-    /* ---------- State ---------- */
+    /* ---------- State: the pebbles start in place ---------- */
     // Each pebble: offset from its place (x, y, z) and a turn about its centre.
-    const pos: Vec3[] = CENTRES.map((_, i) => (reduced ? [0, 0, 0] : [(i - 1) * 0.5, 3.4 + i * 0.55, 0]));
+    const pos: Vec3[] = CENTRES.map(() => [0, 0, 0]);
     const vel: Vec3[] = CENTRES.map(() => [0, 0, 0]);
-    const ang = CENTRES.map((_, i) => (reduced ? 0 : (i - 1) * 0.9));
+    const ang = CENTRES.map(() => 0);
     const spin = CENTRES.map(() => 0);
     const ripples = new Float32Array(MAX_RIPPLES * 4);
     let rippleNext = 0;
-    let yaw = reduced ? -0.25 : -0.9, pitch = 0.12, yawVel = 0, pitchVel = 0;
+    let yaw = animated ? -0.55 : -0.3, pitch = 0.12, yawVel = 0, pitchVel = 0;
     let mouse: [number, number] = [0, 0];
     let mouseOn = 0, mouseTarget = 0;
     let dragging = false, dragMoved = false, lastX = 0, lastY = 0, lastDrag = -10;
-    let scale = Math.min(window.devicePixelRatio || 1, 1.5);
+    // The still frame is drawn once, so fewer pixels cost little in looks and save the most.
+    let scale = animated ? Math.min(window.devicePixelRatio || 1, 1.5) : Math.min(window.devicePixelRatio || 1, 1);
     const start = performance.now();
     let last = start;
-    let raf = 0, visible = true, slowFrames = 0;
+    let raf = 0, visible = true, slowFrames = 0, slowAtFloor = 0;
+
+    const draw = (t: number) => {
+      const rot = rotation(yaw, pitch);
+      // The entrance: fade in while coming into focus.
+      const e = animated ? Math.min(1, t / ENTRANCE_SECONDS) : 1;
+      const ease = 1 - Math.pow(1 - e, 3);
+      gl.uniform2f(loc.res, canvas.width, canvas.height);
+      gl.uniform1f(loc.time, animated ? t : STILL_TIME);
+      gl.uniform4fv(loc.bodies, new Float32Array(pos.flatMap((p, i) => [p[0], p[1], p[2], ang[i]!])));
+      gl.uniformMatrix3fv(loc.inv, false, colMajor(transpose(rot)));
+      gl.uniform2f(loc.mouse, mouse[0], mouse[1]);
+      gl.uniform1f(loc.mouseOn, mouseOn);
+      gl.uniform4fv(loc.ripples, ripples);
+      gl.uniform1f(loc.reveal, animated ? Math.min(1, ease * 1.25) : 1);
+      gl.uniform1f(loc.blur, animated ? 0.45 * (1 - ease) : 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    };
 
     const size = () => {
       const r = canvas.getBoundingClientRect();
       canvas.width = Math.max(1, Math.round(r.width * scale));
       canvas.height = Math.max(1, Math.round(r.height * scale));
       gl.viewport(0, 0, canvas.width, canvas.height);
+      if (!animated) draw(STILL_TIME);
     };
     size();
     const ro = new ResizeObserver(size);
     ro.observe(canvas);
+
+    if (!animated) {
+      return () => {
+        ro.disconnect();
+        gl.deleteProgram(program);
+        gl.deleteBuffer(buf);
+      };
+    }
 
     /** Pointer position in the shader's uv space. */
     const toUv = (e: PointerEvent): [number, number] => {
@@ -430,20 +490,14 @@ export function OperantScene({ className, onInteract }: { className?: string; on
     document.addEventListener("visibilitychange", onVisibility);
 
     /* ---------- Simulation ---------- */
-    let settled = false;
+    const HOME = 38;
     const step = (dt: number, t: number) => {
-      const intro = reduced ? 1 : Math.min(1, t / 1.5);
-      const home = 38 * (0.15 + 0.85 * intro * intro);
-      const gravity = reduced ? 0 : 14 * (1 - Math.min(1, t / 1.1));
       const cursor = mouseOn > 0.01 ? toMark(mouse) : null;
-      let energy = 0;
       pos.forEach((p, i) => {
         const v = vel[i]!;
         const c = CENTRES[i]!;
-        // Pebbles land one after another.
-        const fall = reduced ? 0 : 1 - Math.min(1, Math.max(0, (t - i * 0.12) / 1.0));
-        const f: Vec3 = [-p[0] * home - v[0] * 5.5, -p[1] * home - v[1] * 5.5 - gravity * (0.5 + fall), -p[2] * home - v[2] * 5.5];
-        let torque = -ang[i]! * home * 0.8 - spin[i]! * 4.5;
+        const f: Vec3 = [-p[0] * HOME - v[0] * 5.5, -p[1] * HOME - v[1] * 5.5, -p[2] * HOME - v[2] * 5.5];
+        let torque = -ang[i]! * HOME * 0.8 - spin[i]! * 4.5;
         if (cursor) {
           // Gravity toward the cursor: strong up close, fading with distance.
           const d: Vec3 = [cursor[0] - (c[0] + p[0]), cursor[1] - (c[1] + p[1]), cursor[2] - p[2]];
@@ -461,44 +515,24 @@ export function OperantScene({ className, onInteract }: { className?: string; on
         }
         spin[i] = spin[i]! + torque * dt;
         ang[i] = ang[i]! + spin[i]! * dt;
-        energy += Math.abs(v[0]) + Math.abs(v[1]) + Math.abs(p[0]) + Math.abs(p[1]) + Math.abs(spin[i]!) + Math.abs(ang[i]!);
       });
       mouseOn += (mouseTarget - mouseOn) * Math.min(1, dt * 6);
 
-      // Turning: drag momentum, then an easy return to a slow sway (still for reduced motion).
+      // Turning: drag momentum, then an easy return to a slow sway that leans toward the cursor.
       if (!dragging) {
         yaw += yawVel;
         pitch = Math.max(-0.9, Math.min(0.9, pitch + pitchVel));
         yawVel *= Math.pow(0.04, dt);
         pitchVel *= Math.pow(0.04, dt);
         if (performance.now() - lastDrag > 1600) {
-          const lean = mouseOn * mouse[0] * 0.5;
-          const targetYaw = reduced ? -0.25 + lean : Math.sin(t * 0.32) * 0.42 + lean;
-          const targetPitch = reduced ? 0.12 - mouseOn * mouse[1] * 0.3 : 0.12 + Math.sin(t * 0.21) * 0.12 - mouseOn * mouse[1] * 0.3;
+          const targetYaw = Math.sin(t * 0.32) * 0.42 + mouseOn * mouse[0] * 0.5;
+          const targetPitch = 0.12 + Math.sin(t * 0.21) * 0.12 - mouseOn * mouse[1] * 0.3;
           // Unwind full turns so it comes home the short way.
           yaw = targetYaw + ((((yaw - targetYaw + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI;
           yaw += (targetYaw - yaw) * Math.min(1, dt * 1.6);
           pitch += (targetPitch - pitch) * Math.min(1, dt * 1.6);
-          energy += Math.abs(targetYaw - yaw) + Math.abs(targetPitch - pitch);
         }
       }
-      energy += Math.abs(yawVel) + Math.abs(pitchVel) + Math.abs(mouseTarget - mouseOn);
-      const rippling = Array.from({ length: MAX_RIPPLES }, (_, i) => ripples[i * 4 + 3]! > 0 && t - ripples[i * 4 + 2]! < 4).some(Boolean);
-      settled = reduced && energy < 0.002 && !rippling && !dragging;
-    };
-
-    const draw = (t: number) => {
-      const rot = rotation(yaw, pitch);
-      gl.uniform2f(loc.res, canvas.width, canvas.height);
-      gl.uniform1f(loc.time, t);
-      gl.uniform4fv(loc.bodies, new Float32Array(pos.flatMap((p, i) => [p[0], p[1], p[2], ang[i]!])));
-      gl.uniformMatrix3fv(loc.rot, false, colMajor(rot));
-      gl.uniformMatrix3fv(loc.inv, false, colMajor(transpose(rot)));
-      gl.uniform2f(loc.mouse, mouse[0], mouse[1]);
-      gl.uniform1f(loc.mouseOn, mouseOn);
-      gl.uniform4fv(loc.ripples, ripples);
-      gl.uniform1f(loc.reveal, reduced ? 1 : Math.min(1, t / 0.35));
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
     };
 
     const frame = (now: number) => {
@@ -510,18 +544,22 @@ export function OperantScene({ className, onInteract }: { className?: string; on
       const steps = Math.max(1, Math.ceil(elapsed / (1 / 90)));
       for (let i = 0; i < steps; i++) step(elapsed / steps, t);
       draw(t);
-      // Too slow for this screen: render fewer pixels. Long gaps (a background tab) don't count.
-      if (elapsed > 1 / 40 && elapsed < 0.1 && scale > 0.6) {
+      // Too slow for this screen: render fewer pixels, and if even that can't keep up, hand over
+      // to the still scene. Long gaps (a background tab) don't count.
+      const slow = elapsed > 1 / 40 && elapsed < 0.1;
+      if (slow && scale > 0.6) {
         if (++slowFrames > 20) {
           scale = Math.max(0.6, scale * 0.8);
           size();
           slowFrames = 0;
         }
       } else slowFrames = 0;
-      if (visible && !settled) raf = requestAnimationFrame(frame);
+      if (slow && scale <= 0.6) {
+        if (++slowAtFloor > 90) slowRef.current?.();
+      } else if (!slow) slowAtFloor = Math.max(0, slowAtFloor - 1);
+      if (visible) raf = requestAnimationFrame(frame);
     };
     function wake() {
-      settled = false;
       if (visible && !raf) {
         last = performance.now();
         raf = requestAnimationFrame(frame);
@@ -543,16 +581,25 @@ export function OperantScene({ className, onInteract }: { className?: string; on
       gl.deleteProgram(program);
       gl.deleteBuffer(buf);
     };
-  }, []);
+  }, [animated]);
 
   if (failed) {
     return (
-      <div className={className} style={{ background: "radial-gradient(60% 50% at 50% 45%, #1b1d3a 0%, #06070b 70%)" }}>
-        <div className="flex h-full items-center justify-center">
+      <div className={className} style={{ background: "radial-gradient(42% 38% at 50% 45%, #000 0%, #000 55%, #1a1b20 72%, #07080b 100%)" }}>
+        <div className="flex h-full items-center justify-center pb-[8%]">
           <Logo className="size-40 text-white/90" />
         </div>
       </div>
     );
   }
-  return <canvas ref={canvasRef} className={className} style={{ touchAction: "none", cursor: "grab" }} aria-hidden />;
+  return (
+    <canvas
+      // A new canvas when switching modes, so each mode gets its own graphics context settings.
+      key={animated ? "animated" : "still"}
+      ref={canvasRef}
+      className={className}
+      style={animated ? { touchAction: "none", cursor: "grab" } : undefined}
+      aria-hidden
+    />
+  );
 }

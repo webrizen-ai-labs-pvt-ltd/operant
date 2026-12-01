@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { PageHeader } from "../components/app-shell.tsx";
 import { api, type Me } from "../lib/api.ts";
 import { MAIN_NAV } from "../lib/nav.ts";
+import { type SceneMode, stillSceneReason, useSceneMode } from "../lib/scene-mode.ts";
 import { useTheme } from "../lib/theme.ts";
 import { AccountCard } from "./account-settings.tsx";
 
@@ -339,6 +340,49 @@ export function PreferencesPage({ me }: { me: Me }) {
           ))}
         </div>
       </Card>
+      <SignInAnimationCard />
     </div>
+  );
+}
+
+const SCENE_OPTIONS: { key: SceneMode; label: string; detail: string }[] = [
+  { key: "auto", label: "Automatic", detail: "Plays unless this device looks low-powered or asks for less motion." },
+  { key: "on", label: "On", detail: "Always play the animation." },
+  { key: "off", label: "Off", detail: "Show a still picture. Saves battery and processing power." },
+];
+
+/** The 3D scene on the sign-in pages: automatic, always on, or a still picture. */
+function SignInAnimationCard() {
+  const [mode, setMode] = useSceneMode();
+  const reason = stillSceneReason();
+  const note =
+    mode !== "auto" || !reason
+      ? null
+      : reason === "reduced-motion"
+        ? "Right now it's still, because this device asks for reduced motion."
+        : reason === "save-data"
+          ? "Right now it's still, because this device has data saver on."
+          : "Right now it's still, because this device looks low-powered.";
+  return (
+    <Card className="p-6">
+      <h2 className="text-lg font-bold">Sign-in animation</h2>
+      <p className="mt-1 text-sm text-tertiary">The animated 3D logo on the sign-in pages. Applies to this device only.</p>
+      <div role="radiogroup" aria-label="Sign-in animation" className="mt-4 grid gap-3 sm:grid-cols-3">
+        {SCENE_OPTIONS.map((o) => (
+          <button
+            key={o.key}
+            type="button"
+            role="radio"
+            aria-checked={mode === o.key}
+            onClick={() => setMode(o.key)}
+            className={cn("rounded-lg border px-4 py-3 text-left transition-colors", mode === o.key ? "border-brand" : "border-secondary hover:border-primary")}
+          >
+            <div className="text-sm font-semibold">{o.label}</div>
+            <div className="mt-0.5 text-sm text-tertiary">{o.detail}</div>
+          </button>
+        ))}
+      </div>
+      {note ? <p className="mt-3 text-sm text-tertiary">{note}</p> : null}
+    </Card>
   );
 }
