@@ -1,7 +1,8 @@
-import { BackgroundPattern, Button, cn, Field, Input, Logo } from "@operant/ui";
-import { AlertCircle, ArrowRight, Banknote, Eye, EyeOff, FolderKanban, Globe, MessagesSquare, Users } from "lucide-react";
+import { BackgroundPattern, cn, Input, Logo } from "@operant/ui";
+import { Banknote, Eye, EyeOff, FolderKanban, Globe, Lock, Mail, MessagesSquare, Users } from "lucide-react";
 import { type ComponentProps, type FormEvent, type ReactNode, useState } from "react";
 import { accountApi, errorText, signIn, useAuthConfig } from "../lib/api.ts";
+import { AuthButton, AuthError, AuthField, AuthInput, AuthPasswordInput, authLink, OrDivider, WebrizenButton } from "./auth-kit.tsx";
 
 const ERRORS: Record<string, string> = {
   login_expired: "Your sign-in took too long. Try again.",
@@ -18,73 +19,40 @@ const PILLARS = [
 /** Pages outside the app (no session needed). */
 export const AUTH_PATHS = ["/signed-out", "/sign-up", "/forgot-password", "/reset-password", "/accept-invite"];
 
+export { AuthError, authLink };
+
 /** Where to go once signed in: back to the page they were on, unless that was a sign-in page. */
 export function afterSignIn() {
   const here = window.location.pathname;
   window.location.href = AUTH_PATHS.includes(here) ? "/" : here + window.location.search;
 }
 
-export function AuthError({ children }: { children: ReactNode }) {
-  return (
-    <div role="alert" className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-600 dark:border-red-900/40 dark:bg-red-950/20 dark:text-red-400">
-      <AlertCircle className="size-4 shrink-0" />
-      <span>{children}</span>
-    </div>
-  );
-}
-
-export function PasswordInput(props: Omit<ComponentProps<"input">, "type">) {
-  const [shown, setShown] = useState(false);
-  return (
-    <div className="relative">
-      <Input {...props} type={shown ? "text" : "password"} className={cn("w-full pr-10", props.className)} />
-      <button
-        type="button"
-        onClick={() => setShown((s) => !s)}
-        className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-quaternary hover:text-secondary"
-        aria-label={shown ? "Hide password" : "Show password"}
-      >
-        {shown ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-      </button>
-    </div>
-  );
-}
-
-export function SubmitButton({ busy, children }: { busy: boolean; children: ReactNode }) {
-  return (
-    <Button type="submit" variant="primary" className="h-10 w-full" disabled={busy}>
-      {children}
-    </Button>
-  );
-}
-
-export const authLink = "font-medium text-primary underline-offset-4 hover:underline";
-
 /** The split sign-in layout: a form on the left, the product on the right. */
 export function AuthLayout({ title, subtitle, topRight, children }: { title: string; subtitle?: ReactNode; topRight?: ReactNode; children: ReactNode }) {
   return (
-    <div className="flex min-h-dvh w-full bg-[#f8fafc] text-zinc-800 antialiased dark:bg-[#0b0f19] dark:text-zinc-100">
-      <section className="relative flex flex-1 flex-col justify-between p-6 sm:p-10 lg:max-w-135 xl:max-w-145">
-        <header className="flex items-center justify-between">
-          <a href="/" className="flex size-9 items-center justify-center rounded-full bg-zinc-900 text-white shadow-xs dark:bg-white dark:text-zinc-900" aria-label="Operant">
-            <Logo className="size-5" />
+    <div className="flex min-h-dvh w-full bg-white text-zinc-800 antialiased dark:bg-[#0b0f19] dark:text-zinc-100">
+      <section className="relative flex flex-1 flex-col justify-between px-6 py-6 sm:px-12 sm:py-10 lg:max-w-135 xl:max-w-145">
+        <header className="flex items-center justify-between gap-4">
+          <a href="/" className="flex items-center gap-2.5 rounded-md outline-none focus-visible:ring-4 focus-visible:ring-[#F46036]/25" aria-label="Operant home">
+            <span className="flex size-8 items-center justify-center rounded-lg bg-zinc-950 text-white dark:bg-white dark:text-zinc-950">
+              <Logo className="size-4.5" />
+            </span>
+            <span className="text-[15px] font-semibold tracking-tight text-zinc-950 dark:text-white">Operant</span>
           </a>
-          {topRight ? <div className="text-xs text-zinc-500 dark:text-zinc-400">{topRight}</div> : null}
+          {topRight ? <div className="text-[13px] text-zinc-500 dark:text-zinc-400">{topRight}</div> : null}
         </header>
 
-        <div className="mx-auto my-auto w-full max-w-sm py-8">
-          <div className="flex flex-col items-center text-center">
-            <h1 className="text-xl font-semibold tracking-tight text-zinc-900 sm:text-2xl dark:text-white">{title}</h1>
-            {subtitle ? <p className="mt-1.5 text-xs text-zinc-500 dark:text-zinc-400">{subtitle}</p> : null}
-          </div>
-          <div className="mt-6">{children}</div>
-        </div>
+        <main className="mx-auto my-auto w-full max-w-[380px] py-10">
+          <h1 className="text-[28px] leading-[1.15] font-semibold tracking-[-0.02em] text-zinc-950 dark:text-white">{title}</h1>
+          {subtitle ? <p className="mt-2.5 max-w-[40ch] text-[15px] leading-relaxed text-zinc-500 dark:text-zinc-400">{subtitle}</p> : null}
+          <div className="mt-8">{children}</div>
+        </main>
 
-        <footer className="flex items-center justify-between text-[11px] text-zinc-400">
+        <footer className="flex items-center justify-between text-[12px] text-zinc-400">
           <span>© {new Date().getFullYear()} Webrizen AI Labs Pvt. Ltd.</span>
           <span className="flex items-center gap-1.5">
-            <Globe className="size-3.5" />
-            <span>EN</span>
+            <Globe className="size-3.5" aria-hidden />
+            <span>English</span>
           </span>
         </footer>
       </section>
@@ -147,17 +115,6 @@ export function AuthLayout({ title, subtitle, topRight, children }: { title: str
   );
 }
 
-/** "or" between the password form and single sign-on. */
-function Divider() {
-  return (
-    <div className="my-5 flex items-center gap-3 text-[11px] text-zinc-400 uppercase">
-      <span className="h-px flex-1 bg-zinc-200 dark:bg-zinc-800" />
-      or
-      <span className="h-px flex-1 bg-zinc-200 dark:bg-zinc-800" />
-    </div>
-  );
-}
-
 export function SignInPage({ variant = "sign-in" }: { variant?: "sign-in" | "signed-out" }) {
   const { data: config } = useAuthConfig();
   const [email, setEmail] = useState("");
@@ -179,15 +136,16 @@ export function SignInPage({ variant = "sign-in" }: { variant?: "sign-in" | "sig
   }
 
   const returnTo = variant === "signed-out" ? "/" : window.location.pathname + window.location.search;
+  const sso = config?.sso || config?.devAuth;
 
   return (
     <AuthLayout
       title={variant === "signed-out" ? "You're signed out" : "Sign in to Operant"}
-      subtitle={variant === "signed-out" ? "Sign in whenever you're ready to get back to work." : "Use your Operant account, or your Webrizen account."}
+      subtitle={variant === "signed-out" ? "Sign in again whenever you're ready to get back to work." : "Welcome back. Use your Webrizen account or your email and password."}
       topRight={
         config?.signUp !== false ? (
           <>
-            New here?{" "}
+            New to Operant?{" "}
             <a href="/sign-up" className={authLink}>
               Create an account
             </a>
@@ -195,44 +153,65 @@ export function SignInPage({ variant = "sign-in" }: { variant?: "sign-in" | "sig
         ) : null
       }
     >
-      <form onSubmit={submit} className="space-y-4" noValidate>
-        {error ? <AuthError>{error}</AuthError> : null}
-        <Field label="Email">
-          <Input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com" required autoFocus />
-        </Field>
-        <Field
-          label={
-            <span className="flex items-center justify-between">
-              Password
-              <a href={`/forgot-password${email ? `?email=${encodeURIComponent(email)}` : ""}`} className="text-xs font-normal text-tertiary hover:text-secondary hover:underline">
-                Forgot password?
-              </a>
-            </span>
-          }
-        >
-          <PasswordInput autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
-        </Field>
-        <SubmitButton busy={busy || !email || !password}>{busy ? "Signing in…" : "Sign in"}</SubmitButton>
-      </form>
+      {error ? (
+        <div className="mb-5">
+          <AuthError>{error}</AuthError>
+        </div>
+      ) : null}
 
-      {config?.sso || config?.devAuth ? (
+      {config === undefined ? (
+        <div className="h-[92px]" aria-hidden />
+      ) : sso ? (
         <>
-          <Divider />
-          <Button
-            variant="secondary"
-            className="group h-10 w-full gap-2.5"
-            onClick={() => signIn(returnTo)}
-          >
-            {config.sso ? <img src="https://webrizen.com/icon.png" alt="" className="size-5 object-contain" /> : null}
-            <span>{config.sso ? "Continue with Webrizen SSO" : "Continue with the demo account"}</span>
-            <ArrowRight className="size-3.5 opacity-60 transition group-hover:translate-x-0.5" />
-          </Button>
+          <WebrizenButton demo={!config.sso} onClick={() => signIn(returnTo)}>
+            {config.sso ? "Continue with Webrizen" : "Continue with the demo account"}
+          </WebrizenButton>
+          <OrDivider />
         </>
       ) : null}
 
-      <p className="mt-8 text-center text-[11px] leading-relaxed text-zinc-400">
-        By continuing, you accept our standard terms & privacy guidelines.
-      </p>
+      <form onSubmit={submit} className="space-y-4" noValidate>
+        <AuthField label="Email">
+          {(id) => <AuthInput id={id} icon={Mail} type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com" required />}
+        </AuthField>
+        <AuthField
+          label="Password"
+          aside={
+            <a href={`/forgot-password${email ? `?email=${encodeURIComponent(email)}` : ""}`} className="text-zinc-500 underline-offset-4 hover:text-zinc-900 hover:underline dark:text-zinc-400 dark:hover:text-white">
+              Forgot password?
+            </a>
+          }
+        >
+          {(id) => <AuthPasswordInput id={id} icon={Lock} autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />}
+        </AuthField>
+        <div className="pt-2">
+          <AuthButton busy={busy} disabled={!email || !password}>
+            {busy ? "Signing in" : "Sign in"}
+          </AuthButton>
+        </div>
+      </form>
+
+      <p className="mt-8 text-[12px] leading-relaxed text-zinc-400">By continuing you accept Operant's terms and privacy policy.</p>
     </AuthLayout>
   );
 }
+
+/** The app-styled password field, for settings pages inside Operant. */
+export function PasswordInput(props: Omit<ComponentProps<"input">, "type">) {
+  const [shown, setShown] = useState(false);
+  return (
+    <div className="relative">
+      <Input {...props} type={shown ? "text" : "password"} className={cn("w-full pr-10", props.className)} />
+      <button
+        type="button"
+        onClick={() => setShown((s) => !s)}
+        className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-quaternary hover:text-secondary"
+        aria-label={shown ? "Hide password" : "Show password"}
+      >
+        {shown ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+      </button>
+    </div>
+  );
+}
+
+export { AuthField, AuthInput, AuthPasswordInput };

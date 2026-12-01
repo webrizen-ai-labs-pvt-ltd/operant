@@ -1,9 +1,22 @@
-import { Button, Field, Input, Skeleton } from "@operant/ui";
+import { Skeleton } from "@operant/ui";
 import { useQuery } from "@tanstack/react-query";
-import { MailCheck } from "lucide-react";
+import { Building2, Lock, Mail, MailCheck, User } from "lucide-react";
 import { type FormEvent, useState } from "react";
-import { accountApi, errorText, useAuthConfig } from "../lib/api.ts";
-import { AuthError, AuthLayout, afterSignIn, authLink, PasswordInput, SubmitButton } from "./sign-in.tsx";
+import { accountApi, errorText, signIn, useAuthConfig } from "../lib/api.ts";
+import {
+  AuthButton,
+  AuthError,
+  AuthField,
+  AuthInput,
+  AuthPasswordInput,
+  authLink,
+  CodeInput,
+  OrDivider,
+  PasswordStrength,
+  Steps,
+  WebrizenButton,
+} from "./auth-kit.tsx";
+import { AuthLayout, afterSignIn } from "./sign-in.tsx";
 
 /*
  * Operant account pages outside the app: create an account, forgotten password, set a new
@@ -32,27 +45,43 @@ function useSubmit() {
       await fn();
     } catch (err) {
       setError(errorText(err));
-    } finally {
       setBusy(false);
+      return;
     }
+    setBusy(false);
   }
   return { busy, error, setError, run };
 }
 
+const passwordReady = (password: string, confirm: string) => password.length >= 8 && password === confirm;
+
 function NewPasswordFields({ password, setPassword, confirm, setConfirm }: { password: string; setPassword: (v: string) => void; confirm: string; setConfirm: (v: string) => void }) {
   return (
     <>
-      <Field label="Password" hint="At least 8 characters.">
-        <PasswordInput autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} minLength={8} required />
-      </Field>
-      <Field label="Confirm password" error={confirm && confirm !== password ? "The passwords don't match" : null}>
-        <PasswordInput autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required />
-      </Field>
+      <AuthField label="Password">
+        {(id) => (
+          <div className="space-y-2.5">
+            <AuthPasswordInput id={id} icon={Lock} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} minLength={8} required />
+            <PasswordStrength password={password} />
+          </div>
+        )}
+      </AuthField>
+      <AuthField label="Confirm password" error={confirm && confirm !== password ? "The passwords don't match" : null}>
+        {(id, note) => (
+          <AuthPasswordInput id={id} icon={Lock} autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} aria-describedby={note} required />
+        )}
+      </AuthField>
     </>
   );
 }
 
-const passwordReady = (password: string, confirm: string) => password.length >= 8 && password === confirm;
+function ErrorBlock({ error }: { error: string | null }) {
+  return error ? (
+    <div className="mb-5">
+      <AuthError>{error}</AuthError>
+    </div>
+  ) : null;
+}
 
 export function SignUpPage() {
   const { data: config } = useAuthConfig();
@@ -64,46 +93,54 @@ export function SignUpPage() {
   const { busy, error, setError, run } = useSubmit();
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
+  const verify = (value = code) =>
+    run(async () => {
+      await accountApi("sign-up/verify", { email: form.email, code: value });
+      window.location.href = "/";
+    });
+
   if (config?.signUp === false) {
     return (
-      <AuthLayout title="Accounts are by invitation" subtitle="Ask an admin in your organization to invite you." topRight={<SignInInstead />}>
-        <Button variant="secondary" className="h-10 w-full" onClick={() => (window.location.href = "/")}>
-          Back to sign in
-        </Button>
+      <AuthLayout title="Accounts are by invitation" subtitle="Ask an admin in your organization to invite you. The invitation email has a link to set your password." topRight={<SignInInstead />}>
+        {config.sso ? (
+          <WebrizenButton onClick={() => signIn("/")}>Continue with Webrizen</WebrizenButton>
+        ) : (
+          <a href="/" className={authLink}>
+            Back to sign in
+          </a>
+        )}
       </AuthLayout>
     );
   }
 
   if (step === "code") {
     return (
-      <AuthLayout title="Check your email" subtitle={`We sent a 6-digit code to ${form.email}.`} topRight={<SignInInstead />}>
+      <AuthLayout
+        title="Check your email"
+        subtitle={
+          <>
+            We sent a 6-digit code to <span className="font-medium text-zinc-900 dark:text-white">{form.email}</span>. It works for 15 minutes.
+          </>
+        }
+        topRight={<SignInInstead />}
+      >
+        <Steps current={2} total={2} />
+        <ErrorBlock error={error} />
         <form
-          className="space-y-4"
+          className="space-y-5"
           onSubmit={(e: FormEvent) => {
             e.preventDefault();
-            void run(async () => {
-              await accountApi("sign-up/verify", { email: form.email, code });
-              window.location.href = "/";
-            });
+            void verify();
           }}
         >
-          {error ? <AuthError>{error}</AuthError> : null}
-          <Field label="Code">
-            <Input
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-              placeholder="123456"
-              className="text-center font-mono text-lg tracking-[0.4em]"
-              autoFocus
-            />
-          </Field>
-          <SubmitButton busy={busy || code.length !== 6}>{busy ? "Checking…" : "Create my account"}</SubmitButton>
+          <CodeInput value={code} onChange={setCode} onComplete={(v) => void verify(v)} />
+          <AuthButton busy={busy} disabled={code.length !== 6}>
+            {busy ? "Creating your account" : "Create account"}
+          </AuthButton>
         </form>
-        <p className="mt-4 text-center text-xs text-tertiary">
+        <p className="mt-6 text-[13px] leading-relaxed text-zinc-500 dark:text-zinc-400">
           {resent ? (
-            "We sent a new code."
+            "We sent a new code. Check your spam folder if it isn't there in a minute."
           ) : (
             <>
               No email?{" "}
@@ -114,14 +151,15 @@ export function SignUpPage() {
                   void run(async () => {
                     await accountApi("sign-up", form);
                     setResent(true);
+                    setCode("");
                   })
                 }
               >
                 Send a new code
               </button>{" "}
               or{" "}
-              <button type="button" className={authLink} onClick={() => (setStep("details"), setError(null))}>
-                change the email
+              <button type="button" className={authLink} onClick={() => (setStep("details"), setError(null), setCode(""))}>
+                use a different email
               </button>
               .
             </>
@@ -132,7 +170,15 @@ export function SignUpPage() {
   }
 
   return (
-    <AuthLayout title="Create your Operant account" subtitle="Start a new organization. You can invite your team next." topRight={<SignInInstead />}>
+    <AuthLayout title="Create your Operant account" subtitle="Start your organization's workspace. You can invite your team once you're in." topRight={<SignInInstead />}>
+      {config?.sso ? (
+        <>
+          <WebrizenButton onClick={() => signIn("/", "create")}>Sign up with Webrizen</WebrizenButton>
+          <OrDivider />
+        </>
+      ) : null}
+      <Steps current={1} total={2} />
+      <ErrorBlock error={error} />
       <form
         className="space-y-4"
         onSubmit={(e: FormEvent) => {
@@ -143,20 +189,23 @@ export function SignUpPage() {
           });
         }}
       >
-        {error ? <AuthError>{error}</AuthError> : null}
-        <Field label="Your name">
-          <Input autoComplete="name" value={form.name} onChange={set("name")} required autoFocus />
-        </Field>
-        <Field label="Organization">
-          <Input autoComplete="organization" value={form.organization} onChange={set("organization")} placeholder="Sharma & Co" required />
-        </Field>
-        <Field label="Work email">
-          <Input type="email" autoComplete="username" value={form.email} onChange={set("email")} placeholder="you@company.com" required />
-        </Field>
+        <AuthField label="Your name">
+          {(id) => <AuthInput id={id} icon={User} autoComplete="name" value={form.name} onChange={set("name")} placeholder="Asha Rao" required />}
+        </AuthField>
+        <AuthField label="Organization">
+          {(id) => <AuthInput id={id} icon={Building2} autoComplete="organization" value={form.organization} onChange={set("organization")} placeholder="Sharma & Co" required />}
+        </AuthField>
+        <AuthField label="Work email" hint="We'll send a code here to confirm it's yours.">
+          {(id, note) => (
+            <AuthInput id={id} icon={Mail} type="email" autoComplete="username" value={form.email} onChange={set("email")} placeholder="you@company.com" aria-describedby={note} required />
+          )}
+        </AuthField>
         <NewPasswordFields password={form.password} setPassword={(v) => setForm((f) => ({ ...f, password: v }))} confirm={confirm} setConfirm={setConfirm} />
-        <SubmitButton busy={busy || !form.name.trim() || form.organization.trim().length < 2 || !form.email || !passwordReady(form.password, confirm)}>
-          {busy ? "Sending a code…" : "Continue"}
-        </SubmitButton>
+        <div className="pt-2">
+          <AuthButton busy={busy} disabled={!form.name.trim() || form.organization.trim().length < 2 || !form.email || !passwordReady(form.password, confirm)}>
+            {busy ? "Sending your code" : "Continue"}
+          </AuthButton>
+        </div>
       </form>
     </AuthLayout>
   );
@@ -169,19 +218,32 @@ export function ForgotPasswordPage() {
 
   if (sent) {
     return (
-      <AuthLayout title="Check your email" subtitle={`If ${email} has an Operant account, we've sent it a link to set a new password. It works for an hour.`} topRight={<SignInInstead />}>
-        <div className="flex justify-center">
-          <MailCheck className="size-10 text-quaternary" />
+      <AuthLayout
+        title="Check your email"
+        subtitle={
+          <>
+            If <span className="font-medium text-zinc-900 dark:text-white">{email}</span> has an Operant account, we've sent it a link to set a new password. The link works for an hour.
+          </>
+        }
+        topRight={<SignInInstead />}
+      >
+        <div className="flex items-start gap-3 rounded-lg border border-zinc-200 p-4 text-[13px] leading-relaxed text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
+          <MailCheck className="mt-0.5 size-5 shrink-0 text-zinc-400" aria-hidden />
+          <p>
+            Nothing arrived? Check spam, or{" "}
+            <button type="button" className={authLink} onClick={() => setSent(false)}>
+              try another email
+            </button>
+            . If you sign in with Webrizen, reset your password in your Webrizen account instead.
+          </p>
         </div>
-        <p className="mt-4 text-center text-xs text-tertiary">
-          Signed in with Webrizen? Your password is managed in your Webrizen account instead.
-        </p>
       </AuthLayout>
     );
   }
 
   return (
-    <AuthLayout title="Forgot your password?" subtitle="Enter your email and we'll send you a link to set a new one." topRight={<SignInInstead />}>
+    <AuthLayout title="Reset your password" subtitle="Enter the email you sign in with and we'll send you a link to set a new password." topRight={<SignInInstead />}>
+      <ErrorBlock error={error} />
       <form
         className="space-y-4"
         onSubmit={(e: FormEvent) => {
@@ -192,11 +254,14 @@ export function ForgotPasswordPage() {
           });
         }}
       >
-        {error ? <AuthError>{error}</AuthError> : null}
-        <Field label="Email">
-          <Input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus />
-        </Field>
-        <SubmitButton busy={busy || !email}>{busy ? "Sending…" : "Send the link"}</SubmitButton>
+        <AuthField label="Email">
+          {(id) => <AuthInput id={id} icon={Mail} type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com" required autoFocus />}
+        </AuthField>
+        <div className="pt-2">
+          <AuthButton busy={busy} disabled={!email}>
+            {busy ? "Sending the link" : "Send reset link"}
+          </AuthButton>
+        </div>
       </form>
     </AuthLayout>
   );
@@ -211,34 +276,55 @@ export function ResetPasswordPage() {
 
   if (!token || check.isError) {
     return (
-      <AuthLayout title="This link doesn't work any more" subtitle={check.error ? errorText(check.error) : "The link is incomplete."} topRight={<SignInInstead />}>
-        <Button variant="primary" className="h-10 w-full" onClick={() => (window.location.href = "/forgot-password")}>
-          Send me a new link
-        </Button>
+      <AuthLayout title="This link has expired" subtitle={check.error ? errorText(check.error) : "The link is incomplete. Open it straight from the email."} topRight={<SignInInstead />}>
+        <a
+          href="/forgot-password"
+          className="inline-flex h-11 w-full items-center justify-center rounded-lg bg-zinc-950 text-[15px] font-medium text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200"
+        >
+          Send a new link
+        </a>
       </AuthLayout>
     );
   }
 
   return (
-    <AuthLayout title="Set a new password" subtitle={check.data ? `For ${check.data.email}. You'll be signed out on your other devices.` : " "} topRight={<SignInInstead />}>
+    <AuthLayout
+      title="Set a new password"
+      subtitle={
+        check.data ? (
+          <>
+            For <span className="font-medium text-zinc-900 dark:text-white">{check.data.email}</span>. Your other devices will be signed out.
+          </>
+        ) : (
+          "Checking your link…"
+        )
+      }
+      topRight={<SignInInstead />}
+    >
       {check.isLoading ? (
-        <Skeleton className="h-40" />
+        <Skeleton className="h-56" />
       ) : (
-        <form
-          className="space-y-4"
-          onSubmit={(e: FormEvent) => {
-            e.preventDefault();
-            void run(async () => {
-              await accountApi("reset", { token, password });
-              window.location.href = "/";
-            });
-          }}
-        >
-          {error ? <AuthError>{error}</AuthError> : null}
-          <input type="email" autoComplete="username" value={check.data?.email ?? ""} readOnly hidden />
-          <NewPasswordFields password={password} setPassword={setPassword} confirm={confirm} setConfirm={setConfirm} />
-          <SubmitButton busy={busy || !passwordReady(password, confirm)}>{busy ? "Saving…" : "Save and sign in"}</SubmitButton>
-        </form>
+        <>
+          <ErrorBlock error={error} />
+          <form
+            className="space-y-4"
+            onSubmit={(e: FormEvent) => {
+              e.preventDefault();
+              void run(async () => {
+                await accountApi("reset", { token, password });
+                window.location.href = "/";
+              });
+            }}
+          >
+            <input type="email" autoComplete="username" value={check.data?.email ?? ""} readOnly hidden />
+            <NewPasswordFields password={password} setPassword={setPassword} confirm={confirm} setConfirm={setConfirm} />
+            <div className="pt-2">
+              <AuthButton busy={busy} disabled={!passwordReady(password, confirm)}>
+                {busy ? "Saving" : "Save password and sign in"}
+              </AuthButton>
+            </div>
+          </form>
+        </>
       )}
     </AuthLayout>
   );
@@ -262,17 +348,15 @@ export function AcceptInvitePage() {
 
   if (!token || info.isError) {
     return (
-      <AuthLayout title="This invitation doesn't work any more" subtitle={info.error ? errorText(info.error) : "The link is incomplete."} topRight={<SignInInstead />}>
-        <Button variant="secondary" className="h-10 w-full" onClick={() => (window.location.href = "/")}>
-          Go to sign in
-        </Button>
+      <AuthLayout title="This invitation has expired" subtitle={info.error ? errorText(info.error) : "The link is incomplete. Open it straight from the email."} topRight={<SignInInstead />}>
+        <p className="text-[15px] leading-relaxed text-zinc-500 dark:text-zinc-400">Ask the person who invited you to send a new invitation. It replaces the old link.</p>
       </AuthLayout>
     );
   }
   if (!info.data) {
     return (
-      <AuthLayout title="Opening your invitation…">
-        <Skeleton className="h-48" />
+      <AuthLayout title="Opening your invitation" subtitle="One moment.">
+        <Skeleton className="h-56" />
       </AuthLayout>
     );
   }
@@ -290,39 +374,44 @@ export function AcceptInvitePage() {
   return (
     <AuthLayout
       title={`Join ${inv.org.name}`}
-      subtitle={`${inv.invitedBy ? `${inv.invitedBy} invited you` : "You're invited"} to ${inv.org.name} on Operant. ${
-        inv.hasAccount ? "Sign in with your Operant password to join." : "Set a password to create your account."
-      }`}
+      subtitle={`${inv.invitedBy ?? "Someone"} invited you to work together on Operant. ${inv.hasAccount ? "Sign in with your Operant password to join." : "Set a password to create your account."}`}
     >
+      <div className="mb-6 flex items-center gap-3 rounded-lg border border-zinc-200 px-4 py-3 dark:border-zinc-800">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg text-[15px] font-semibold text-white" style={{ backgroundColor: "#F46036" }}>
+          {inv.org.name.slice(0, 1).toUpperCase()}
+        </span>
+        <div className="min-w-0 leading-tight">
+          <div className="truncate text-[15px] font-semibold text-zinc-950 dark:text-white">{inv.org.name}</div>
+          <div className="truncate text-[13px] text-zinc-500 dark:text-zinc-400">{inv.email}</div>
+        </div>
+      </div>
+      <ErrorBlock error={error} />
       <form className="space-y-4" onSubmit={accept}>
-        {error ? <AuthError>{error}</AuthError> : null}
-        <Field label="Email">
-          <Input type="email" autoComplete="username" value={inv.email} readOnly className="text-tertiary" />
-        </Field>
+        <input type="email" autoComplete="username" value={inv.email} readOnly hidden />
         {inv.hasAccount ? (
-          <Field
-            label={
-              <span className="flex items-center justify-between">
-                Password
-                <a href={`/forgot-password?email=${encodeURIComponent(inv.email)}`} className="text-xs font-normal text-tertiary hover:underline">
-                  Forgot password?
-                </a>
-              </span>
+          <AuthField
+            label="Password"
+            aside={
+              <a href={`/forgot-password?email=${encodeURIComponent(inv.email)}`} className="text-zinc-500 underline-offset-4 hover:text-zinc-900 hover:underline dark:text-zinc-400 dark:hover:text-white">
+                Forgot password?
+              </a>
             }
           >
-            <PasswordInput autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required autoFocus />
-          </Field>
+            {(id) => <AuthPasswordInput id={id} icon={Lock} autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required autoFocus />}
+          </AuthField>
         ) : (
           <>
-            <Field label="Your name">
-              <Input autoComplete="name" value={yourName} onChange={(e) => setName(e.target.value)} required autoFocus />
-            </Field>
+            <AuthField label="Your name">
+              {(id) => <AuthInput id={id} icon={User} autoComplete="name" value={yourName} onChange={(e) => setName(e.target.value)} required autoFocus />}
+            </AuthField>
             <NewPasswordFields password={password} setPassword={setPassword} confirm={confirm} setConfirm={setConfirm} />
           </>
         )}
-        <SubmitButton busy={busy || (inv.hasAccount ? !password : !yourName.trim() || !passwordReady(password, confirm))}>
-          {busy ? "Joining…" : `Join ${inv.org.name}`}
-        </SubmitButton>
+        <div className="pt-2">
+          <AuthButton busy={busy} disabled={inv.hasAccount ? !password : !yourName.trim() || !passwordReady(password, confirm)}>
+            {busy ? "Joining" : `Join ${inv.org.name}`}
+          </AuthButton>
+        </div>
       </form>
     </AuthLayout>
   );
