@@ -28,6 +28,7 @@ import { type HomeData, useHome } from "../lib/home.ts";
 import { useApiMutation } from "../lib/people.ts";
 import { WORK_KEYS } from "../lib/work.ts";
 import { DueChip, PriorityIcon } from "./work/task-bits.tsx";
+import { FirstWeekCard } from "../components/first-week.tsx";
 
 /* ---------------- helpers ---------------- */
 
@@ -758,10 +759,11 @@ function setupSteps(data: HomeData) {
 }
 
 /** A slim Untitled UI progress banner while the workspace is being set up. */
-function SetupBanner({ data }: { data: HomeData }) {
+/** Setting up the workspace is the admins' job; everyone else has their own work to start on. */
+function SetupBanner({ data, me }: { data: HomeData; me: Me }) {
   const steps = setupSteps(data);
   const done = steps.filter((s) => s.done).length;
-  if (done === steps.length) return null;
+  if (done === steps.length || !can(me.org.permissions, "settings", "manage")) return null;
   return (
     <section className="flex flex-col gap-4 rounded-xl bg-primary p-4 shadow-xs ring-1 ring-secondary ring-inset sm:flex-row sm:items-center sm:p-5">
       <FeaturedIcon color="brand" theme="light" size="md" icon={Rocket} />
@@ -910,8 +912,9 @@ export function HomePage({ me }: { me: Me }) {
         </div>
       </header>
 
+      <FirstWeekCard me={me} />
       <WelcomeCard me={me} />
-      <SetupBanner data={data} />
+      <SetupBanner data={data} me={me} />
 
       <Metrics data={data} me={me} />
 

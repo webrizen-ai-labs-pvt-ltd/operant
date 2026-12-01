@@ -4,6 +4,7 @@ import { and, eq, sql } from "drizzle-orm";
 import type { ActiveOrg } from "./context.ts";
 import { seedOrgDefaults } from "./defaults.ts";
 import { invitedRoles } from "./roles.ts";
+import { firstSignIn, welcomeNewMember } from "./welcome.ts";
 
 /** Back to active, unless someone turned off their access in Operant (offboarding). */
 const keepBlocked = sql`case when ${members.status} = 'blocked' then 'blocked' else 'active' end`;
@@ -33,7 +34,8 @@ export async function syncViewer(db: Db, viewer: Viewer): Promise<ActiveOrg | nu
 
   // A role picked when they were invited from Operant applies the first time they show up.
   const invitedRole = (await invitedRoles(db, org.id)).get(viewer.email.toLowerCase()) ?? null;
-  await db
+  const first = await firstSignIn(db, org.id, viewer.userId);
+  const [member] = await db
     .insert(members)
     .values({
       orgId: org.id,
@@ -56,7 +58,10 @@ export async function syncViewer(db: Db, viewer: Viewer): Promise<ActiveOrg | nu
         lastSeenAt: new Date(),
         updatedAt: new Date(),
       },
-    });
+    })
+    .returning({ id: members.id });
+  // First time here: link their HR record and point them to onboarding steps already waiting.
+  if (first && member) await welcomeNewMember(db, org.id, { id: member.id, userId: viewer.userId, email: viewer.email });
 
   return org;
 }

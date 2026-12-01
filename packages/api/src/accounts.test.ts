@@ -245,3 +245,63 @@ describe("user management", () => {
     expect((await owner.call("/api/v1/invitations", { email: "staff@sync.test" })).status).toBe(201);
   });
 });
+
+describe("new joiners", () => {
+  it("adds, onboards and invites someone, then welcomes them when they join", async () => {
+    const owner = await signUp("Hema HR", "hema@joiners.test", "Joiners Co");
+    const startDate = "2027-01-05";
+    // Hema's own HR record, so manager steps land with her.
+    const boss = await owner.call<{ employee: { id: string } }>("/api/v1/employees", { fullName: "Hema HR", workEmail: "hema@joiners.test" });
+    const added = await owner.call<{ employee: { id: string } }>("/api/v1/employees", {
+      fullName: "Nikhil New",
+      workEmail: "nikhil@joiners.test",
+      jobTitle: "Designer",
+      managerId: boss.json.employee.id,
+      joinDate: startDate,
+    });
+    expect(added.status).toBe(201);
+    const employeeId = added.json.employee.id;
+
+    // Onboarding starts before they can sign in.
+    const { json: tpls } = await owner.call<{ templates: { id: string; items: unknown[] }[] }>("/api/v1/onboarding/templates");
+    const tpl = tpls.templates[0]!;
+    expect((await owner.call("/api/v1/onboarding/runs", { employeeId, templateId: tpl.id, startDate })).status).toBe(201);
+
+    // The invitation is a welcome: start date, role and manager.
+    const inv = await owner.call<{ link: string }>(`/api/v1/employees/${employeeId}/invite`, { via: "operant" });
+    expect(inv.status).toBe(200);
+    const mail = lastMailTo("nikhil@joiners.test");
+    expect(mail.subject).toBe("Welcome to Joiners Co: set up your Operant account");
+    expect(mail.text).toContain("You start on: 5 January 2027");
+    expect(mail.text).toContain("Role: Designer");
+    expect(mail.text).toContain("Your manager: Hema HR");
+
+    const nikhil = browser();
+    expect((await nikhil.call("/auth/local/invitation/accept", { token: tokenIn(inv.json.link), name: "Nikhil New", password: "nikhil's password" })).status).toBe(200);
+
+    // Linked to the HR record at once, and told about the steps that were waiting.
+    const { json: emp } = await owner.call<{ employee: { userId: string | null; signIn: string } }>(`/api/v1/employees/${employeeId}`);
+    expect(emp.employee.userId).not.toBeNull();
+    expect(emp.employee.signIn).toBe("active");
+    const { json: notes } = await nikhil.call<{ notifications: { type: string; title: string }[] }>("/api/v1/notifications");
+    const ownSteps = (tpl.items as { assignee: string }[]).filter((i) => i.assignee === "employee").length;
+    expect(notes.notifications.find((n) => n.type === "onboarding.welcome")?.title).toBe(`Welcome to Joiners Co! You have ${ownSteps} first-week steps`);
+
+    // Their first-week card: the whole checklist, theirs marked, and they can tick their own.
+    const { json: mine } = await nikhil.call<{ run: { name: string } | null; items: { id: string; mine: boolean; done: boolean; assigneeName: string | null }[] }>(
+      "/api/v1/onboarding/mine",
+    );
+    expect(mine.run?.name).toBe("Standard onboarding");
+    expect(mine.items.filter((i) => i.mine)).toHaveLength(ownSteps);
+    expect(mine.items.find((i) => !i.mine)?.assigneeName).toBe("Hema HR");
+    const step = mine.items.find((i) => i.mine)!;
+    expect((await nikhil.call(`/api/v1/onboarding/items/${step.id}`, { done: true }, "PATCH")).status).toBe(200);
+    const others = mine.items.find((i) => !i.mine)!;
+    expect((await nikhil.call(`/api/v1/onboarding/items/${others.id}`, { done: true }, "PATCH")).status).toBe(403);
+    const { json: after } = await nikhil.call<{ items: { id: string; done: boolean }[] }>("/api/v1/onboarding/mine");
+    expect(after.items.find((i) => i.id === step.id)?.done).toBe(true);
+
+    // Hema has no checklist of her own.
+    expect((await owner.call<{ run: unknown }>("/api/v1/onboarding/mine")).json.run).toBeNull();
+  });
+});

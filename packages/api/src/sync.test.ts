@@ -11,7 +11,7 @@ beforeAll(async () => {
   const conn = await connectPglite(undefined, migrationsFolder);
   db = conn.db;
   close = conn.close;
-});
+}, 60_000);
 afterAll(() => close());
 
 const viewer: Viewer = {

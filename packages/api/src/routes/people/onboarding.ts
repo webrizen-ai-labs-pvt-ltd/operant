@@ -151,6 +151,41 @@ export const onboardingRoutes = new Hono<AppEnv>()
     return c.json({ items: rows });
   })
 
+  /**
+   * The viewer's own onboarding, for their first-week card: their latest open checklist with
+   * every step, marking the ones that are theirs to do.
+   */
+  .get("/onboarding/mine", async (c) => {
+    const { db } = c.get("deps");
+    const me = await viewerEmployee(c);
+    if (!me) return c.json({ run: null, items: [] });
+    const [run] = await db
+      .select({ id: onboardingRuns.id, name: onboardingRuns.name, startDate: onboardingRuns.startDate })
+      .from(onboardingRuns)
+      .where(and(eq(onboardingRuns.orgId, c.get("org").id), eq(onboardingRuns.employeeId, me.id), isNull(onboardingRuns.completedAt)))
+      .orderBy(desc(onboardingRuns.startDate))
+      .limit(1);
+    if (!run) return c.json({ run: null, items: [] });
+    const rows = await db
+      .select({
+        id: onboardingItems.id,
+        title: onboardingItems.title,
+        description: onboardingItems.description,
+        dueDate: onboardingItems.dueDate,
+        doneAt: onboardingItems.doneAt,
+        assigneeEmployeeId: onboardingItems.assigneeEmployeeId,
+        assigneeName: assignee.fullName,
+      })
+      .from(onboardingItems)
+      .leftJoin(assignee, eq(assignee.id, onboardingItems.assigneeEmployeeId))
+      .where(eq(onboardingItems.runId, run.id))
+      .orderBy(asc(onboardingItems.position));
+    return c.json({
+      run,
+      items: rows.map(({ assigneeEmployeeId, ...r }) => ({ ...r, done: r.doneAt !== null, mine: assigneeEmployeeId === me.id })),
+    });
+  })
+
   .post(
     "/onboarding/runs",
     requirePermission("employee", "create"),

@@ -8,6 +8,7 @@ import type { ApiDeps, AppEnv } from "../context.ts";
 import { deliver, renderEmail } from "../finance/email.ts";
 import { sha256Hex } from "../secrets.ts";
 import { validate } from "../validate.ts";
+import { welcomeNewMember } from "../welcome.ts";
 import { burnPasswordCheck, emailSchema, hashPassword, passwordSchema, personName, verifyPassword } from "./password.ts";
 import {
   accountOrgs,
@@ -277,6 +278,12 @@ export function localAuthRoutes(deps: ApiDeps, opts: LocalAuthOptions) {
             .returning({ id: invitations.id });
           if (!accepted.length) throw new HTTPException(409, { message: "This invitation was already used." });
           await addLocalMember(db, { orgId: inv.orgId, user: user!, roleId: inv.roleId, admin: inv.admin });
+          const [member] = await db
+            .select({ id: members.id })
+            .from(members)
+            .where(and(eq(members.orgId, inv.orgId), eq(members.userId, user!.id)))
+            .limit(1);
+          if (member) await welcomeNewMember(db, inv.orgId, { id: member.id, userId: user!.id, email: inv.email });
           if (!user!.emailVerifiedAt) await db.update(localUsers).set({ emailVerifiedAt: new Date() }).where(eq(localUsers.id, user!.id));
           await startLocalSession(c, db, { userId: user!.id, orgId: inv.orgId, secure });
           return c.json({ ok: true });
