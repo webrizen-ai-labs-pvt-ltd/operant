@@ -47,6 +47,9 @@ describe("Operant's own mail server", () => {
     expect(platformSmtpConfig(loadEnv({ ...base, SMTP_HOST: "smtp.gmail.com", SMTP_PORT: "465" }))).toMatchObject({ port: 465, security: "ssl" });
     expect(platformSmtpConfig(loadEnv({ ...base, SMTP_HOST: "smtp.example.com" }))).toMatchObject({ port: 587, security: "starttls" });
     expect(() => loadEnv({ ...base, SMTP_PORT: "nope" })).toThrow();
+    // SMTP_PASS works as well as SMTP_PASSWORD.
+    expect(platformSmtpConfig(loadEnv({ ...base, SMTP_HOST: "smtp.hostinger.com", SMTP_USER: "a@b.test", SMTP_PASS: "secret" }))).toMatchObject({ user: "a@b.test", password: "secret" });
+    expect(platformSmtpConfig(loadEnv({ ...base, SMTP_HOST: "h", SMTP_PASS: "old", SMTP_PASSWORD: "new" }))?.password).toBe("new");
   });
 
   it("sends through it", async () => {

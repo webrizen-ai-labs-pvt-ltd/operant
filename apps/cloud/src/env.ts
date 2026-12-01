@@ -33,6 +33,8 @@ const schema = z.object({
   SMTP_SECURITY: optional.pipe(z.enum(["ssl", "starttls", "none"]).optional()),
   SMTP_USER: optional,
   SMTP_PASSWORD: optional,
+  /** Same as SMTP_PASSWORD, the name many other apps use. */
+  SMTP_PASS: optional,
   EMAIL_FROM: z.string().default("Operant <no-reply@webrizen.com>"),
 
   CRON_SECRET: optional,
@@ -65,5 +67,9 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
   // Webrizen SSO is optional: people can always sign in with an Operant account (email and password).
   if (isProd && !ssoConfigured) console.warn("Webrizen SSO isn't configured: only email and password sign-in is available");
   if (isProd && !env.DATABASE_URL) throw new Error("DATABASE_URL is required in production");
-  return { ...env, isProd, ssoConfigured, devAuth: env.DEV_AUTH && !isProd };
+  const smtpPassword = env.SMTP_PASSWORD ?? env.SMTP_PASS;
+  if (env.SMTP_HOST && env.SMTP_USER && !smtpPassword) {
+    console.error("SMTP_USER is set but SMTP_PASSWORD isn't: the mail server will refuse every email until it is.");
+  }
+  return { ...env, SMTP_PASSWORD: smtpPassword, isProd, ssoConfigured, devAuth: env.DEV_AUTH && !isProd };
 }
