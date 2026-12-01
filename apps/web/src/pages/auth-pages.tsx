@@ -170,7 +170,7 @@ export function SignUpPage() {
   }
 
   return (
-    <AuthLayout title="Create your Operant account" subtitle="Start your organization's workspace. You can invite your team once you're in." topRight={<SignInInstead />}>
+    <AuthLayout title="Create your account" subtitle="Start your organization's workspace. You can invite your team once you're in." topRight={<SignInInstead />}>
       {config?.sso ? (
         <>
           <WebrizenButton onClick={() => signIn("/", "create")}>Sign up with Webrizen</WebrizenButton>

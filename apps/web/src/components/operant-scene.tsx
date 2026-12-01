@@ -1,0 +1,503 @@
+import { Logo } from "@operant/ui";
+import { useEffect, useRef, useState } from "react";
+
+/*
+ * The sign-in scene: Operant's mark (three pebbles) as polished obsidian, raymarched in WebGL
+ * (no libraries, so the page's script policy stays 'self'). The pebbles fall into place on load,
+ * lean toward the cursor (gravity) and spring back; dragging turns the mark; a click sends a
+ * ripple through the dot field and knocks the pebbles. People who prefer reduced motion get a
+ * still mark that still answers clicks and drags.
+ */
+
+/*
+ * The pebbles are traced from logo.png (1 unit = 643px of the 2000px artwork, y up); the shader
+ * holds their inner corners and its rounding adds the soft edge back.
+ */
+/** Where each pebble's centre sits; bodies move and turn about these points. */
+const CENTRES: [number, number][] = [
+  [0, 0.42],
+  [-0.66, -0.66],
+  [0.66, -0.66],
+];
+
+const MAX_RIPPLES = 6;
+const CAMERA_Z = 9;
+const FOCAL = 1.75;
+/** The mark sits a little above centre, clear of the headline. */
+const LIFT = 0.07;
+
+const VERT = `attribute vec2 aPos; void main() { gl_Position = vec4(aPos, 0.0, 1.0); }`;
+
+const FRAG = `
+precision highp float;
+uniform vec2 uRes;
+uniform float uTime;
+uniform vec4 uBodies[3];
+uniform mat3 uRot;
+uniform mat3 uInvRot;
+uniform vec2 uMouse;
+uniform float uMouseOn;
+uniform vec4 uRipples[${MAX_RIPPLES}];
+uniform float uReveal;
+
+// Colours are linear light (the shader converts to the screen at the end).
+const vec3 INK = vec3(0.0026, 0.0029, 0.0044);
+const vec3 EMBER = vec3(0.957, 0.376, 0.212);
+const vec3 INDIGO = vec3(0.30, 0.32, 0.85);
+
+float smin(float a, float b, float k) {
+  float h = max(k - abs(a - b), 0.0) / k;
+  return min(a, b) - h * h * k * 0.25;
+}
+
+float seg(vec2 p, vec2 a, vec2 b) {
+  vec2 pa = p - a, ba = b - a;
+  return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
+}
+// Signed distance to a convex polygon (counter-clockwise corners).
+float edge(vec2 p, vec2 a, vec2 b, inout float d, inout float inside) {
+  d = min(d, seg(p, a, b));
+  vec2 e = b - a, w = p - a;
+  inside = min(inside, e.x * w.y - e.y * w.x);
+  return 0.0;
+}
+float poly4(vec2 p, vec2 a, vec2 b, vec2 c, vec2 e) {
+  float d = 1e3, s = 1e3;
+  edge(p, a, b, d, s); edge(p, b, c, d, s); edge(p, c, e, d, s); edge(p, e, a, d, s);
+  return s >= 0.0 ? -d : d;
+}
+float poly5(vec2 p, vec2 a, vec2 b, vec2 c, vec2 e, vec2 f) {
+  float d = 1e3, s = 1e3;
+  edge(p, a, b, d, s); edge(p, b, c, d, s); edge(p, c, e, d, s); edge(p, e, f, d, s); edge(p, f, a, d, s);
+  return s >= 0.0 ? -d : d;
+}
+
+// A pebble: the outline, softened, with a gently domed face.
+float pebble(vec3 p, vec2 centre, float d2) {
+  vec2 r = p.xy - centre;
+  float h = 0.035 + 0.16 * exp(-dot(r, r) * 2.4);
+  vec2 w = vec2(d2, abs(p.z) - h);
+  return (min(max(w.x, w.y), 0.0) + length(max(w, 0.0)) - 0.15) * 0.8;
+}
+
+vec3 body(vec3 p, vec4 b, vec2 centre) {
+  p -= b.xyz;
+  vec2 q = p.xy - centre;
+  float c = cos(-b.w), s = sin(-b.w);
+  return vec3(mat2(c, s, -s, c) * q + centre, p.z);
+}
+
+// Distance to the mark, in the mark's own space.
+float mark(vec3 p) {
+  vec3 a = body(p, uBodies[0], vec2(0.0, 0.42));
+  vec3 b = body(p, uBodies[1], vec2(-0.66, -0.66));
+  vec3 c = body(p, uBodies[2], vec2(0.66, -0.66));
+  float d = pebble(a, vec2(0.0, 0.42), poly4(a.xy, vec2(0.00, 0.98), vec2(-0.50, 0.34), vec2(0.00, 0.02), vec2(0.50, 0.34)));
+  d = smin(d, pebble(b, vec2(-0.66, -0.66), poly5(b.xy, vec2(-0.79, -0.06), vec2(-1.14, -0.68), vec2(-0.98, -1.10), vec2(-0.28, -1.08), vec2(-0.28, -0.36))), 0.1);
+  d = smin(d, pebble(c, vec2(0.66, -0.66), poly5(c.xy, vec2(0.28, -0.36), vec2(0.28, -1.08), vec2(0.98, -1.10), vec2(1.14, -0.68), vec2(0.79, -0.06))), 0.1);
+  return d;
+}
+
+float map(vec3 p) { return mark(uInvRot * p); }
+
+vec3 normalAt(vec3 p) {
+  vec2 e = vec2(0.0015, 0.0);
+  return normalize(vec3(
+    map(p + e.xyy) - map(p - e.xyy),
+    map(p + e.yxy) - map(p - e.yxy),
+    map(p + e.yyx) - map(p - e.yyx)));
+}
+
+// A dark studio: a white softbox above, an ember strip on the left, indigo fill on the right.
+vec3 studio(vec3 r) {
+  vec3 c = mix(vec3(0.006, 0.006, 0.01), vec3(0.03, 0.032, 0.05), r.y * 0.5 + 0.5);
+  float top = smoothstep(0.62, 0.9, r.y) * smoothstep(0.75, 0.2, abs(r.x));
+  c += vec3(1.0) * top * 2.2;
+  float ember = smoothstep(0.9, 0.995, dot(r, normalize(vec3(-0.9, 0.15, 0.45))));
+  c += EMBER * ember * 1.4;
+  float fill = smoothstep(0.55, 0.95, dot(r, normalize(vec3(0.95, -0.1, 0.35))));
+  c += INDIGO * fill * 0.5;
+  return c;
+}
+
+vec3 field(vec2 uv) {
+  vec2 q = uv;
+  float wave = 0.0;
+  for (int i = 0; i < ${MAX_RIPPLES}; i++) {
+    vec4 r = uRipples[i];
+    float age = uTime - r.z;
+    if (r.w <= 0.0 || age < 0.0 || age > 4.0) continue;
+    vec2 dv = q - r.xy;
+    float d = length(dv) + 1e-4;
+    float front = age * 0.55;
+    float w = sin((d - front) * 46.0) * exp(-abs(d - front) * 9.0) * exp(-age * 1.1) * r.w;
+    q += dv / d * w * 0.016;
+    wave += w;
+  }
+  // Gravity: the field bends toward the cursor and, gently, toward the mark.
+  if (uMouseOn > 0.0) {
+    vec2 dm = uMouse - q;
+    float dd = dot(dm, dm);
+    q += dm * (0.0035 / (dd + 0.012)) * uMouseOn;
+  }
+  vec2 qc = q - vec2(0.0, ${LIFT.toFixed(2)});
+  q -= qc * (0.006 / (dot(qc, qc) + 0.08));
+
+  float g = 0.034;
+  vec2 cell = fract(q / g) - 0.5;
+  float dotMask = smoothstep(0.17, 0.08, length(cell));
+  float mouseGlow = uMouseOn * exp(-length(uv - uMouse) * 7.0);
+  float vignette = smoothstep(1.25, 0.15, length(uv * vec2(0.85, 1.1)));
+  vec3 c = INK;
+  c += INDIGO * 0.022 * exp(-length(uv - vec2(0.05, ${(0.05).toFixed(2)})) * 2.2);
+  c += EMBER * 0.008 * exp(-length(uv - vec2(-0.35, -0.4)) * 2.6);
+  float lit = 0.022 + 0.12 * mouseGlow + 0.45 * max(wave, 0.0);
+  c += mix(vec3(0.75, 0.78, 0.95), EMBER, clamp(max(wave, 0.0) * 1.6 + mouseGlow * 0.5, 0.0, 1.0)) * dotMask * lit * vignette;
+  // The ripple front itself glows faintly, so the ring reads between the dots too.
+  c += EMBER * max(wave, 0.0) * 0.018 * vignette;
+  return c * (0.55 + 0.45 * vignette);
+}
+
+vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+
+void main() {
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y;
+  vec3 col = field(uv);
+
+  vec3 ro = vec3(0.0, 0.0, ${CAMERA_Z.toFixed(1)});
+  vec3 rd = normalize(vec3(uv - vec2(0.0, ${LIFT.toFixed(2)}), -${FOCAL.toFixed(2)}));
+  // Only march rays that can reach the mark.
+  float b = dot(ro, rd);
+  float disc = b * b - dot(ro, ro) + 2.9 * 2.9;
+  if (disc > 0.0 && uReveal > 0.0) {
+    float t = max(-b - sqrt(disc), 0.0);
+    float tEnd = -b + sqrt(disc);
+    bool hit = false;
+    for (int i = 0; i < 90; i++) {
+      float d = map(ro + rd * t);
+      if (d < 0.0008) { hit = true; break; }
+      t += d * 0.9;
+      if (t > tEnd) break;
+    }
+    if (hit) {
+      vec3 p = ro + rd * t;
+      vec3 n = normalAt(p);
+      vec3 v = -rd;
+      float ndv = max(dot(n, v), 0.0);
+      float fres = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
+      vec3 refl = studio(reflect(rd, n));
+      float ao = 0.0;
+      for (int k = 1; k <= 3; k++) {
+        float h = 0.06 * float(k);
+        ao += (h - map(p + n * h)) / h;
+      }
+      ao = clamp(1.0 - ao * 0.22, 0.35, 1.0);
+      vec3 base = vec3(0.002, 0.002, 0.003) + vec3(0.012) * max(dot(n, normalize(vec3(0.2, 0.8, 0.6))), 0.0);
+      vec3 surf = base * ao + refl * mix(0.045, 1.0, fres) * ao;
+      surf += EMBER * pow(1.0 - ndv, 4.0) * 0.12;
+      col = mix(col, surf, uReveal);
+    }
+  }
+
+  col = aces(col * 1.1);
+  col = pow(col, vec3(1.0 / 2.2));
+  // A little grain keeps the dark gradients from banding.
+  col += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
+  gl_FragColor = vec4(col, 1.0);
+}
+`;
+
+type Vec3 = [number, number, number];
+
+function rotation(yaw: number, pitch: number) {
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+  // R = Ry(yaw) * Rx(pitch), row-major
+  return [
+    [cy, sy * sp, sy * cp],
+    [0, cp, -sp],
+    [-sy, cy * sp, cy * cp],
+  ];
+}
+const colMajor = (m: number[][]) => new Float32Array([m[0]![0]!, m[1]![0]!, m[2]![0]!, m[0]![1]!, m[1]![1]!, m[2]![1]!, m[0]![2]!, m[1]![2]!, m[2]![2]!]);
+const transpose = (m: number[][]) => m[0]!.map((_, i) => m.map((row) => row[i]!));
+const mul = (m: number[][], v: Vec3): Vec3 => [m[0]![0]! * v[0] + m[0]![1]! * v[1] + m[0]![2]! * v[2], m[1]![0]! * v[0] + m[1]![1]! * v[1] + m[1]![2]! * v[2], m[2]![0]! * v[0] + m[2]![1]! * v[1] + m[2]![2]! * v[2]];
+
+function compile(gl: WebGLRenderingContext, type: number, src: string) {
+  const s = gl.createShader(type)!;
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) ?? "shader failed");
+  return s;
+}
+
+export function OperantScene({ className, onInteract }: { className?: string; onInteract?: () => void }) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [failed, setFailed] = useState(false);
+  const interactRef = useRef(onInteract);
+  interactRef.current = onInteract;
+
+  useEffect(() => {
+    const canvas = canvasRef.current!;
+    const gl = canvas.getContext("webgl", { antialias: false, alpha: false, powerPreference: "high-performance" });
+    if (!gl) {
+      setFailed(true);
+      return;
+    }
+    let program: WebGLProgram;
+    try {
+      program = gl.createProgram()!;
+      gl.attachShader(program, compile(gl, gl.VERTEX_SHADER, VERT));
+      gl.attachShader(program, compile(gl, gl.FRAGMENT_SHADER, FRAG));
+      gl.linkProgram(program);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) ?? "link failed");
+    } catch (err) {
+      console.warn("Sign-in scene unavailable:", err);
+      setFailed(true);
+      return;
+    }
+    gl.useProgram(program);
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    const aPos = gl.getAttribLocation(program, "aPos");
+    gl.enableVertexAttribArray(aPos);
+    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+    const u = (name: string) => gl.getUniformLocation(program, name);
+    const loc = {
+      res: u("uRes"), time: u("uTime"), bodies: u("uBodies"), rot: u("uRot"), inv: u("uInvRot"),
+      mouse: u("uMouse"), mouseOn: u("uMouseOn"), ripples: u("uRipples"), reveal: u("uReveal"),
+    };
+
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    /* ---------- State ---------- */
+    // Each pebble: offset from its place (x, y, z) and a turn about its centre.
+    const pos: Vec3[] = CENTRES.map((_, i) => (reduced ? [0, 0, 0] : [(i - 1) * 0.5, 3.4 + i * 0.55, 0]));
+    const vel: Vec3[] = CENTRES.map(() => [0, 0, 0]);
+    const ang = CENTRES.map((_, i) => (reduced ? 0 : (i - 1) * 0.9));
+    const spin = CENTRES.map(() => 0);
+    const ripples = new Float32Array(MAX_RIPPLES * 4);
+    let rippleNext = 0;
+    let yaw = reduced ? -0.25 : -0.9, pitch = 0.12, yawVel = 0, pitchVel = 0;
+    let mouse: [number, number] = [0, 0];
+    let mouseOn = 0, mouseTarget = 0;
+    let dragging = false, dragMoved = false, lastX = 0, lastY = 0, lastDrag = -10;
+    let scale = Math.min(window.devicePixelRatio || 1, 1.5);
+    const start = performance.now();
+    let last = start;
+    let raf = 0, visible = true, slowFrames = 0;
+
+    const size = () => {
+      const r = canvas.getBoundingClientRect();
+      canvas.width = Math.max(1, Math.round(r.width * scale));
+      canvas.height = Math.max(1, Math.round(r.height * scale));
+      gl.viewport(0, 0, canvas.width, canvas.height);
+    };
+    size();
+    const ro = new ResizeObserver(size);
+    ro.observe(canvas);
+
+    /** Pointer position in the shader's uv space. */
+    const toUv = (e: PointerEvent): [number, number] => {
+      const r = canvas.getBoundingClientRect();
+      return [(e.clientX - r.left - r.width / 2) / r.height, -(e.clientY - r.top - r.height / 2) / r.height];
+    };
+    /** Where a uv point lands on the mark's plane, in the mark's own space. */
+    const toMark = ([x, y]: [number, number]): Vec3 => {
+      const ly = y - LIFT;
+      const len = Math.hypot(x, ly, FOCAL);
+      const rd: Vec3 = [x / len, ly / len, -FOCAL / len];
+      const t = CAMERA_Z / -rd[2];
+      return mul(transpose(rotation(yaw, pitch)), [rd[0] * t, rd[1] * t, CAMERA_Z + rd[2] * t]);
+    };
+
+    const onMove = (e: PointerEvent) => {
+      mouse = toUv(e);
+      mouseTarget = 1;
+      if (dragging) {
+        const dx = e.clientX - lastX, dy = e.clientY - lastY;
+        if (Math.abs(dx) + Math.abs(dy) > 3) dragMoved = true;
+        yawVel = dx * 0.012;
+        pitchVel = dy * 0.008;
+        yaw += yawVel;
+        pitch = Math.max(-0.9, Math.min(0.9, pitch + pitchVel));
+        lastX = e.clientX;
+        lastY = e.clientY;
+        lastDrag = performance.now();
+      }
+      wake();
+    };
+    const onDown = (e: PointerEvent) => {
+      dragging = true;
+      dragMoved = false;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      canvas.setPointerCapture(e.pointerId);
+      interactRef.current?.();
+    };
+    const onUp = (e: PointerEvent) => {
+      if (dragging && !dragMoved) {
+        const at = toUv(e);
+        const i = rippleNext++ % MAX_RIPPLES;
+        ripples.set([at[0], at[1], (performance.now() - start) / 1000, 1], i * 4);
+        // Knock the pebbles away from the click, with a spin.
+        const p = toMark(at);
+        pos.forEach((q, k) => {
+          const c = CENTRES[k]!;
+          const d: Vec3 = [c[0] + q[0] - p[0], c[1] + q[1] - p[1], q[2] - p[2] + 0.5];
+          const len = Math.hypot(...d) + 0.35;
+          const push = 4.5 / (len * len);
+          vel[k] = [vel[k]![0] + (d[0] / len) * push, vel[k]![1] + (d[1] / len) * push, vel[k]![2] + (d[2] / len) * push];
+          spin[k] = spin[k]! + (d[0] > 0 ? -1 : 1) * push * 0.9;
+        });
+      }
+      dragging = false;
+      wake();
+    };
+    const onLeave = () => {
+      mouseTarget = 0;
+    };
+    canvas.addEventListener("pointermove", onMove);
+    canvas.addEventListener("pointerdown", onDown);
+    canvas.addEventListener("pointerup", onUp);
+    canvas.addEventListener("pointercancel", onUp);
+    canvas.addEventListener("pointerleave", onLeave);
+
+    const io = new IntersectionObserver(([entry]) => {
+      visible = Boolean(entry?.isIntersecting) && !document.hidden;
+      wake();
+    });
+    io.observe(canvas);
+    const onVisibility = () => {
+      visible = !document.hidden;
+      wake();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    /* ---------- Simulation ---------- */
+    let settled = false;
+    const step = (dt: number, t: number) => {
+      const intro = reduced ? 1 : Math.min(1, t / 1.5);
+      const home = 38 * (0.15 + 0.85 * intro * intro);
+      const gravity = reduced ? 0 : 14 * (1 - Math.min(1, t / 1.1));
+      const cursor = mouseOn > 0.01 ? toMark(mouse) : null;
+      let energy = 0;
+      pos.forEach((p, i) => {
+        const v = vel[i]!;
+        const c = CENTRES[i]!;
+        // Pebbles land one after another.
+        const fall = reduced ? 0 : 1 - Math.min(1, Math.max(0, (t - i * 0.12) / 1.0));
+        const f: Vec3 = [-p[0] * home - v[0] * 5.5, -p[1] * home - v[1] * 5.5 - gravity * (0.5 + fall), -p[2] * home - v[2] * 5.5];
+        let torque = -ang[i]! * home * 0.8 - spin[i]! * 4.5;
+        if (cursor) {
+          // Gravity toward the cursor: strong up close, fading with distance.
+          const d: Vec3 = [cursor[0] - (c[0] + p[0]), cursor[1] - (c[1] + p[1]), cursor[2] - p[2]];
+          const dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+          const pull = Math.min(16, (6 * mouseOn) / (dd + 0.5));
+          const len = Math.sqrt(dd) + 1e-4;
+          f[0] += (d[0] / len) * pull;
+          f[1] += (d[1] / len) * pull;
+          f[2] += (d[2] / len) * pull * 0.5;
+          torque -= (d[0] / len) * pull * 0.12;
+        }
+        for (let k = 0; k < 3; k++) {
+          v[k] = v[k]! + f[k]! * dt;
+          p[k] = p[k]! + v[k]! * dt;
+        }
+        spin[i] = spin[i]! + torque * dt;
+        ang[i] = ang[i]! + spin[i]! * dt;
+        energy += Math.abs(v[0]) + Math.abs(v[1]) + Math.abs(p[0]) + Math.abs(p[1]) + Math.abs(spin[i]!) + Math.abs(ang[i]!);
+      });
+      mouseOn += (mouseTarget - mouseOn) * Math.min(1, dt * 6);
+
+      // Turning: drag momentum, then an easy return to a slow sway (still for reduced motion).
+      if (!dragging) {
+        yaw += yawVel;
+        pitch = Math.max(-0.9, Math.min(0.9, pitch + pitchVel));
+        yawVel *= Math.pow(0.04, dt);
+        pitchVel *= Math.pow(0.04, dt);
+        if (performance.now() - lastDrag > 1600) {
+          const lean = mouseOn * mouse[0] * 0.5;
+          const targetYaw = reduced ? -0.25 + lean : Math.sin(t * 0.32) * 0.42 + lean;
+          const targetPitch = reduced ? 0.12 - mouseOn * mouse[1] * 0.3 : 0.12 + Math.sin(t * 0.21) * 0.12 - mouseOn * mouse[1] * 0.3;
+          // Unwind full turns so it comes home the short way.
+          yaw = targetYaw + ((((yaw - targetYaw + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI;
+          yaw += (targetYaw - yaw) * Math.min(1, dt * 1.6);
+          pitch += (targetPitch - pitch) * Math.min(1, dt * 1.6);
+          energy += Math.abs(targetYaw - yaw) + Math.abs(targetPitch - pitch);
+        }
+      }
+      energy += Math.abs(yawVel) + Math.abs(pitchVel) + Math.abs(mouseTarget - mouseOn);
+      const rippling = Array.from({ length: MAX_RIPPLES }, (_, i) => ripples[i * 4 + 3]! > 0 && t - ripples[i * 4 + 2]! < 4).some(Boolean);
+      settled = reduced && energy < 0.002 && !rippling && !dragging;
+    };
+
+    const draw = (t: number) => {
+      const rot = rotation(yaw, pitch);
+      gl.uniform2f(loc.res, canvas.width, canvas.height);
+      gl.uniform1f(loc.time, t);
+      gl.uniform4fv(loc.bodies, new Float32Array(pos.flatMap((p, i) => [p[0], p[1], p[2], ang[i]!])));
+      gl.uniformMatrix3fv(loc.rot, false, colMajor(rot));
+      gl.uniformMatrix3fv(loc.inv, false, colMajor(transpose(rot)));
+      gl.uniform2f(loc.mouse, mouse[0], mouse[1]);
+      gl.uniform1f(loc.mouseOn, mouseOn);
+      gl.uniform4fv(loc.ripples, ripples);
+      gl.uniform1f(loc.reveal, reduced ? 1 : Math.min(1, t / 0.35));
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    };
+
+    const frame = (now: number) => {
+      raf = 0;
+      const elapsed = Math.min(0.12, (now - last) / 1000);
+      last = now;
+      const t = (now - start) / 1000;
+      // Fixed small steps keep the springs stable and real-time even when frames are slow.
+      const steps = Math.max(1, Math.ceil(elapsed / (1 / 90)));
+      for (let i = 0; i < steps; i++) step(elapsed / steps, t);
+      draw(t);
+      // Too slow for this screen: render fewer pixels. Long gaps (a background tab) don't count.
+      if (elapsed > 1 / 40 && elapsed < 0.1 && scale > 0.6) {
+        if (++slowFrames > 20) {
+          scale = Math.max(0.6, scale * 0.8);
+          size();
+          slowFrames = 0;
+        }
+      } else slowFrames = 0;
+      if (visible && !settled) raf = requestAnimationFrame(frame);
+    };
+    function wake() {
+      settled = false;
+      if (visible && !raf) {
+        last = performance.now();
+        raf = requestAnimationFrame(frame);
+      }
+    }
+    wake();
+
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+      io.disconnect();
+      document.removeEventListener("visibilitychange", onVisibility);
+      canvas.removeEventListener("pointermove", onMove);
+      canvas.removeEventListener("pointerdown", onDown);
+      canvas.removeEventListener("pointerup", onUp);
+      canvas.removeEventListener("pointercancel", onUp);
+      canvas.removeEventListener("pointerleave", onLeave);
+      // The context stays with the canvas: React may mount this effect again on the same element.
+      gl.deleteProgram(program);
+      gl.deleteBuffer(buf);
+    };
+  }, []);
+
+  if (failed) {
+    return (
+      <div className={className} style={{ background: "radial-gradient(60% 50% at 50% 45%, #1b1d3a 0%, #06070b 70%)" }}>
+        <div className="flex h-full items-center justify-center">
+          <Logo className="size-40 text-white/90" />
+        </div>
+      </div>
+    );
+  }
+  return <canvas ref={canvasRef} className={className} style={{ touchAction: "none", cursor: "grab" }} aria-hidden />;
+}

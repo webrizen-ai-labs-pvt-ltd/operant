@@ -163,7 +163,7 @@ export function AuthButton({ busy, disabled, children, ...props }: ComponentProp
     <button
       type="submit"
       disabled={disabled || busy}
-      className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-zinc-950 px-4 text-[15px] font-medium text-white shadow-xs outline-none transition-colors hover:bg-zinc-800 focus-visible:ring-4 focus-visible:ring-[#F46036]/30 disabled:cursor-not-allowed disabled:bg-zinc-950/40 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200 dark:disabled:bg-white/30"
+      className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-zinc-950 px-4 text-[15px] font-medium text-white shadow-xs outline-none transition-colors hover:bg-zinc-800 focus-visible:ring-4 focus-visible:ring-[#F46036]/30 disabled:cursor-not-allowed disabled:bg-zinc-100 disabled:text-zinc-400 disabled:shadow-none dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200 dark:disabled:bg-white/[0.06] dark:disabled:text-white/30"
       {...props}
     >
       {busy ? <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden /> : null}
