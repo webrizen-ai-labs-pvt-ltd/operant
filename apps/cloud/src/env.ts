@@ -26,6 +26,13 @@ const schema = z.object({
   SUPABASE_PUBLISHABLE_KEY: optional,
 
   RESEND_API_KEY: optional,
+  /** Operant's own mail server. When SMTP_HOST is set, Operant's emails go through it instead of Resend. */
+  SMTP_HOST: optional,
+  SMTP_PORT: optional.transform((v) => (v ? Number(v) : undefined)).pipe(z.number().int().min(1).max(65535).optional()),
+  /** ssl (usually 465), starttls (usually 587), or none (a local relay only). Defaults by port. */
+  SMTP_SECURITY: optional.pipe(z.enum(["ssl", "starttls", "none"]).optional()),
+  SMTP_USER: optional,
+  SMTP_PASSWORD: optional,
   EMAIL_FROM: z.string().default("Operant <no-reply@webrizen.com>"),
 
   CRON_SECRET: optional,

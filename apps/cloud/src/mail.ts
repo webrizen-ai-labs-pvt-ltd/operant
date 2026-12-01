@@ -22,6 +22,61 @@ export class ResendMailer implements Mailer {
   }
 }
 
+/* ---------------- Operant's own mail server (SMTP) ---------------- */
+
+export interface PlatformSmtp {
+  host: string;
+  port: number;
+  /** ssl: TLS from the start (465). starttls: upgrade after connecting (587). none: plain, for a local relay. */
+  security: "ssl" | "starttls" | "none";
+  user?: string;
+  password?: string;
+}
+
+/** The server-wide SMTP settings from the environment, or null when SMTP_HOST isn't set. */
+export function platformSmtpConfig(env: { SMTP_HOST?: string; SMTP_PORT?: number; SMTP_SECURITY?: PlatformSmtp["security"]; SMTP_USER?: string; SMTP_PASSWORD?: string }): PlatformSmtp | null {
+  if (!env.SMTP_HOST) return null;
+  const port = env.SMTP_PORT ?? 587;
+  return {
+    host: env.SMTP_HOST,
+    port,
+    security: env.SMTP_SECURITY ?? (port === 465 ? "ssl" : "starttls"),
+    user: env.SMTP_USER,
+    password: env.SMTP_PASSWORD,
+  };
+}
+
+/**
+ * Operant's own emails (sign-up codes, password resets, notifications) through a mail server the
+ * operator configures with SMTP_* variables. Unlike organizations' servers, this one is trusted,
+ * so a local relay is allowed.
+ */
+export class SmtpMailer implements Mailer {
+  readonly enabled = true;
+  private readonly transport: nodemailer.Transporter;
+
+  constructor(
+    cfg: PlatformSmtp,
+    readonly from: string,
+  ) {
+    this.transport = nodemailer.createTransport({
+      host: cfg.host,
+      port: cfg.port,
+      secure: cfg.security === "ssl",
+      requireTLS: cfg.security === "starttls",
+      ignoreTLS: cfg.security === "none",
+      ...(cfg.user ? { auth: { user: cfg.user, pass: cfg.password ?? "" } } : {}),
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 20_000,
+    });
+  }
+
+  async send(m: MailMessage) {
+    await this.transport.sendMail({ from: m.from ?? this.from, to: m.to, subject: m.subject, html: m.html, text: m.text, ...(m.replyTo ? { replyTo: m.replyTo } : {}) });
+  }
+}
+
 /* ---------------- Sending domains (Resend) ---------------- */
 
 type ResendDomain = {

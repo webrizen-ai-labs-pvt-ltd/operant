@@ -35,7 +35,7 @@ import {
   writeSession,
   writeTx,
 } from "./session.ts";
-import { ResendDomains, ResendMailer, smtpMailer } from "./mail.ts";
+import { platformSmtpConfig, ResendDomains, ResendMailer, SmtpMailer, smtpMailer } from "./mail.ts";
 import { mintSupabaseToken, SupabaseFileStore, SupabaseRealtime } from "./supabase.ts";
 
 interface LoginTx {
@@ -87,7 +87,7 @@ export async function createCloudApp(env: Env) {
     secrets: createSecretBox(env.ENCRYPTION_KEY ?? env.SESSION_SECRET),
     appUrl: env.APP_URL,
     portalUrl: env.PORTAL_URL,
-    mailer: env.RESEND_API_KEY ? new ResendMailer(env.RESEND_API_KEY, env.EMAIL_FROM) : consoleMailer,
+    mailer: platformMailer(env),
     directory: env.ssoConfigured ? webrizenInviter(env) : undefined,
     // Organizations' own email: verified domains on our Resend account, or their mail server.
     emailDomains: env.RESEND_API_KEY ? new ResendDomains(env.RESEND_API_KEY) : undefined,
@@ -271,6 +271,14 @@ export async function createCloudApp(env: Env) {
   app.route("/api/v1", api);
 
   return app;
+}
+
+/** Operant's own emails: our mail server (SMTP) if set, else Resend, else the console (development). */
+function platformMailer(env: Env) {
+  const smtp = platformSmtpConfig(env);
+  if (smtp) return new SmtpMailer(smtp, env.EMAIL_FROM);
+  if (env.RESEND_API_KEY) return new ResendMailer(env.RESEND_API_KEY, env.EMAIL_FROM);
+  return consoleMailer;
 }
 
 /** Last member sync per org in this instance: token refreshes come every few minutes per person. */

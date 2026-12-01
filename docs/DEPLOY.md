@@ -54,7 +54,9 @@ One Vercel project serves everything. `vercel.json` at the repo root defines fou
    | `WEBRIZEN_SSO_CLIENT_ID` / `WEBRIZEN_SSO_CLIENT_SECRET` | from SSO |
    | `DATABASE_URL` | Supabase **transaction pooler** URL |
    | `SUPABASE_URL` / `SUPABASE_SECRET_KEY` / `SUPABASE_JWT_SECRET` / `SUPABASE_PUBLISHABLE_KEY` | from Supabase (the publishable key lets browsers connect to Realtime) |
-   | `RESEND_API_KEY` / `EMAIL_FROM` | from Resend, for emails and for organizations' own sending domains (optional) |
+   | `EMAIL_FROM` | the address Operant's emails come from (sign-up codes, password resets, invitations, invoices) |
+   | `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURITY` / `SMTP_USER` / `SMTP_PASSWORD` | your mail server (nodemailer). Used for Operant's emails whenever `SMTP_HOST` is set. Gmail: `smtp.gmail.com`, `465`, and an app password |
+   | `RESEND_API_KEY` | from Resend: Operant's emails when SMTP isn't set, and organizations' own sending domains (optional) |
    | `CRON_SECRET` | random string (also used in the pg_cron jobs) |
    | `ENCRYPTION_KEY` | 32+ random characters; encrypts tenants' Razorpay secrets. Set it once and keep it (defaults to SESSION_SECRET) |
    | `PUBLIC_SITE_URL` | `https://<domain>` (marketing: canonical links, sitemap, share images) |
