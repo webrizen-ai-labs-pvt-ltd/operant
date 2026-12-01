@@ -120,42 +120,96 @@ vec3 studio(vec3 r) {
   return c;
 }
 
+float hash(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+float noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+float fbm(vec2 p) {
+  float v = 0.0, a = 0.5;
+  mat2 m = mat2(1.6, 1.2, -1.2, 1.6);
+  for (int i = 0; i < 5; i++) {
+    v += a * noise(p);
+    p = m * p;
+    a *= 0.5;
+  }
+  return v;
+}
+
+// A dark eye where the mark sits, ringed by smoke that streams outward, with bright filaments
+// along the edge of the void and a few stars. Ripples and the cursor's pull bend it.
 vec3 field(vec2 uv) {
-  vec2 q = uv;
+  vec2 q = uv - vec2(0.0, ${LIFT.toFixed(2)});
   float wave = 0.0;
   for (int i = 0; i < ${MAX_RIPPLES}; i++) {
     vec4 r = uRipples[i];
     float age = uTime - r.z;
     if (r.w <= 0.0 || age < 0.0 || age > 4.0) continue;
-    vec2 dv = q - r.xy;
+    vec2 dv = uv - r.xy;
     float d = length(dv) + 1e-4;
     float front = age * 0.55;
-    float w = sin((d - front) * 46.0) * exp(-abs(d - front) * 9.0) * exp(-age * 1.1) * r.w;
-    q += dv / d * w * 0.016;
+    float w = sin((d - front) * 30.0) * exp(-abs(d - front) * 7.0) * exp(-age * 1.0) * r.w;
+    q += dv / d * w * 0.03;
     wave += w;
   }
-  // Gravity: the field bends toward the cursor and, gently, toward the mark.
+  // Gravity: the smoke is drawn toward the cursor.
   if (uMouseOn > 0.0) {
-    vec2 dm = uMouse - q;
+    vec2 dm = uMouse - vec2(0.0, ${LIFT.toFixed(2)}) - q;
     float dd = dot(dm, dm);
-    q += dm * (0.0035 / (dd + 0.012)) * uMouseOn;
+    q += dm * (0.012 / (dd + 0.02)) * uMouseOn;
   }
-  vec2 qc = q - vec2(0.0, ${LIFT.toFixed(2)});
-  q -= qc * (0.006 / (dot(qc, qc) + 0.08));
 
-  float g = 0.034;
-  vec2 cell = fract(q / g) - 0.5;
-  float dotMask = smoothstep(0.17, 0.08, length(cell));
-  float mouseGlow = uMouseOn * exp(-length(uv - uMouse) * 7.0);
-  float vignette = smoothstep(1.25, 0.15, length(uv * vec2(0.85, 1.1)));
+  float t = uTime * 0.025;
+  float r = length(q);
+  vec2 dir = q / (r + 1e-4);
+  // Curl the coordinates so wisps twist rather than run straight.
+  vec2 warp = vec2(fbm(q * 3.2 + vec2(t, 0.0)), fbm(q * 3.2 + vec2(5.2, 1.3 - t))) - 0.5;
+  // Mostly a function of direction: streaks that radiate from the centre.
+  vec2 p = dir * 1.7 + q * 1.3 + warp * 1.7;
+  float edge = 0.33 + 0.16 * (fbm(dir * 2.3 + vec2(1.7, t * 0.6)) - 0.45);
+  float outside = smoothstep(edge - 0.015, edge + 0.07, r);
+  float halo = outside * exp(-max(r - edge, 0.0) * 3.2);
+
+  // Streaks: fast around the circle, slow along the radius, so they stream outward.
+  float streak = fbm(dir * 4.2 + warp * 0.7 + vec2(r * 0.9 - t, t * 0.5));
+  // Clouds: curling smoke over the top of the streaks.
+  float cloud = fbm(q * 2.3 + warp * 1.4 + vec2(t, -t));
+  float dens = pow(clamp(streak * 0.62 + cloud * 0.62, 0.0, 1.0), 2.6) * 2.4;
+  float fine = fbm(q * 7.0 + warp * 2.2 + vec2(t * 1.5));
+  float wisps = dens * (0.55 + 0.8 * fine) * halo;
+
+  // Bright crackles hugging the rim of the void, in a few places only.
+  float ridge = 1.0 - abs(fbm(p * 5.0 + vec2(2.0, t)) * 2.0 - 1.0);
+  float patches = smoothstep(0.5, 0.62, fbm(dir * 2.6 + 9.0));
+  float rim = pow(ridge, 14.0) * smoothstep(edge - 0.01, edge + 0.03, r) * exp(-max(r - edge, 0.0) * 11.0) * patches;
+
   vec3 c = INK;
-  c += INDIGO * 0.022 * exp(-length(uv - vec2(0.05, ${(0.05).toFixed(2)})) * 2.2);
-  c += EMBER * 0.008 * exp(-length(uv - vec2(-0.35, -0.4)) * 2.6);
-  float lit = 0.022 + 0.12 * mouseGlow + 0.45 * max(wave, 0.0);
-  c += mix(vec3(0.75, 0.78, 0.95), EMBER, clamp(max(wave, 0.0) * 1.6 + mouseGlow * 0.5, 0.0, 1.0)) * dotMask * lit * vignette;
-  // The ripple front itself glows faintly, so the ring reads between the dots too.
-  c += EMBER * max(wave, 0.0) * 0.018 * vignette;
-  return c * (0.55 + 0.45 * vignette);
+  c += vec3(0.30, 0.31, 0.34) * wisps * 0.06;
+  c += vec3(0.30, 0.31, 0.34) * halo * 0.005;
+  c += vec3(0.95, 0.96, 1.0) * rim * 0.65;
+  // A breath of the brand's warmth where the smoke is thickest, and near the cursor.
+  c += EMBER * wisps * fine * 0.006;
+  c += EMBER * uMouseOn * 0.03 * exp(-length(uv - uMouse) * 6.0) * halo;
+  // Ripple fronts catch the light as they pass through the smoke.
+  c += vec3(0.85, 0.86, 0.9) * max(wave, 0.0) * (0.006 + wisps * 0.25) * outside;
+
+  // Sparse stars, away from the void.
+  vec2 sc = uv * 90.0;
+  vec2 cell = floor(sc);
+  float h = hash(cell + 17.0);
+  if (h > 0.9965) {
+    vec2 at = vec2(hash(cell + 3.1), hash(cell + 7.7)) * 0.6 + 0.2;
+    float star = smoothstep(0.09, 0.0, length(fract(sc) - at));
+    c += vec3(0.9, 0.92, 1.0) * star * (0.3 + 0.7 * hash(cell + 9.0)) * outside;
+  }
+
+  float vignette = smoothstep(1.3, 0.2, length(uv * vec2(0.8, 1.05)));
+  return c * (0.35 + 0.65 * vignette);
 }
 
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
@@ -195,6 +249,7 @@ void main() {
       vec3 base = vec3(0.002, 0.002, 0.003) + vec3(0.012) * max(dot(n, normalize(vec3(0.2, 0.8, 0.6))), 0.0);
       vec3 surf = base * ao + refl * mix(0.045, 1.0, fres) * ao;
       surf += EMBER * pow(1.0 - ndv, 4.0) * 0.12;
+      surf += vec3(0.75, 0.78, 0.85) * pow(1.0 - ndv, 5.0) * 0.22;
       col = mix(col, surf, uReveal);
     }
   }

@@ -62,7 +62,7 @@ export function AuthLayout({ title, subtitle, topRight, children }: { title: str
         >
           Drag the mark to turn it. Click anywhere for a ripple.
         </p>
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 p-10 xl:p-14">
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t from-black/80 via-black/45 to-transparent p-10 pt-32 xl:p-14 xl:pt-40">
           <p className="max-w-[16ch] text-[40px] leading-[1.04] font-semibold tracking-[-0.035em] text-white xl:text-[52px]">Run the whole company from one place.</p>
           <p className="mt-4 max-w-[44ch] text-[15px] leading-relaxed text-white/50">
             People, projects, GST invoices and your team's conversations, connected in one workspace.
