@@ -61,6 +61,14 @@ export async function syncViewer(db: Db, viewer: Viewer): Promise<ActiveOrg | nu
   return org;
 }
 
+/** Our org row for the viewer's organization (either sign-in), without writing. */
+export async function findViewerOrg(db: Db, viewer: Viewer): Promise<ActiveOrg | null> {
+  if (!viewer.org) return null;
+  if (!viewer.org.local) return findOrg(db, viewer.org.id);
+  const [row] = await db.select({ id: orgs.id, name: orgs.name, slug: orgs.slug }).from(orgs).where(eq(orgs.id, viewer.org.id)).limit(1);
+  return row ?? null;
+}
+
 /** Look up our org row for the viewer's SSO org without writing. */
 export async function findOrg(db: Db, externalId: string): Promise<ActiveOrg | null> {
   const [row] = await db
@@ -96,12 +104,14 @@ export async function reconcileMembers(db: Db, orgId: string, snapshot: MemberSn
         });
     }
     const keep = snapshot.map((m) => m.userId);
+    // Only Webrizen members: people with an Operant account are managed in Operant.
     await tx
       .update(members)
       .set({ status: "removed", updatedAt: new Date() })
       .where(
         and(
           eq(members.orgId, orgId),
+          eq(members.auth, "webrizen"),
           keep.length ? sql`${members.userId} <> all(${sql.param(keep)}::text[])` : sql`true`,
         ),
       );

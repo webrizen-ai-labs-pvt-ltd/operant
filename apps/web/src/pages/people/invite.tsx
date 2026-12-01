@@ -1,14 +1,15 @@
-import { Badge, Button, Dialog, DialogContent, Field, Select } from "@operant/ui";
+import { Badge, Button, Dialog, DialogContent, Field, Input, Select } from "@operant/ui";
 import { useQuery } from "@tanstack/react-query";
-import { MailPlus } from "lucide-react";
+import { Copy, MailPlus } from "lucide-react";
 import { useState } from "react";
+import { toast } from "sonner";
 import { api } from "../../lib/api.ts";
 import { type Employee, formatDate, PEOPLE_KEYS, useApiMutation } from "../../lib/people.ts";
 
 /*
- * Inviting people to sign in. Operant asks Webrizen to email an invitation to their work
- * email; once they accept, they sign in with their Webrizen account and their profile here
- * links to them by that email.
+ * Inviting people to sign in, at their work email: with an Operant account (they set a password
+ * from the emailed link), or through Webrizen where the organization is a Webrizen one. Either
+ * way their profile here links to them by that email.
  */
 
 
@@ -20,43 +21,86 @@ export function SignInBadge({ e }: { e: Pick<Employee, "signIn" | "workEmail" | 
   return e.workEmail ? <Badge>Not invited</Badge> : null;
 }
 
+type Via = "webrizen" | "operant";
+
+const VIA_TEXT: Record<Via, { label: string; describe: (email: string) => string }> = {
+  operant: {
+    label: "Operant account (email and password)",
+    describe: (email) => `We email ${email} a link. They set a password and can sign in straight away. Their profile here links to them automatically.`,
+  },
+  webrizen: {
+    label: "Webrizen account",
+    describe: (email) =>
+      `Webrizen emails an invitation to ${email}. They accept it, set up their Webrizen account (email code, passkey or Google), and can then sign in to Operant. Their profile here links to them automatically.`,
+  },
+};
+
 export function InviteDialog({ employee, onClose }: { employee: Employee; onClose: () => void }) {
   const { data } = useQuery({
     queryKey: ["invite-roles"],
-    queryFn: () => api<{ roles: { id: string; name: string; isDefault: boolean }[]; available: boolean }>("employees/invite-roles"),
+    queryFn: () => api<{ roles: { id: string; name: string; isDefault: boolean }[]; methods: Via[] }>("employees/invite-roles"),
     staleTime: 60_000,
   });
   const [picked, setPicked] = useState<string | null>(null);
-  // The default role comes first.
+  const [pickedVia, setVia] = useState<Via | null>(null);
+  const [link, setLink] = useState<string | null>(null);
+  // The default role and the preferred way come first.
   const role = picked ?? data?.roles[0]?.id;
-  const invite = useApiMutation(() => api(`employees/${employee.id}/invite`, { method: "POST", body: JSON.stringify(role ? { role } : {}) }), {
-    invalidate: [...PEOPLE_KEYS, "employee"],
-    success: `Invitation sent to ${employee.workEmail}`,
-    onSuccess: onClose,
-  });
+  const via = pickedVia ?? data?.methods[0] ?? "operant";
+  const invite = useApiMutation(
+    () => api<{ link?: string }>(`employees/${employee.id}/invite`, { method: "POST", body: JSON.stringify({ ...(role ? { role } : {}), via }) }),
+    {
+      invalidate: [...PEOPLE_KEYS, "employee", "invitations"],
+      success: `Invitation sent to ${employee.workEmail}`,
+      // Operant invitations come with a link that can be shared another way too.
+      onSuccess: (r) => (r.link ? setLink(r.link) : onClose()),
+    },
+  );
   const again = employee.signIn === "invited" || employee.signIn === "expired";
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent
-        title={again ? `Send ${employee.fullName} a new invitation` : `Invite ${employee.fullName} to Operant`}
+        title={link ? `${employee.fullName} is invited` : again ? `Send ${employee.fullName} a new invitation` : `Invite ${employee.fullName} to Operant`}
         icon={MailPlus}
-        description={`Webrizen emails an invitation to ${employee.workEmail}. They accept it, set up their Webrizen account (email code, passkey or Google), and can then sign in to Operant. Their profile here links to them automatically.`}
+        description={link ? "You can also send them this link yourself. It works for 7 days." : VIA_TEXT[via].describe(employee.workEmail ?? "their work email")}
         footer={
-          <>
-            <Button variant="ghost" onClick={onClose}>
-              Cancel
+          link ? (
+            <Button variant="primary" onClick={onClose}>
+              Done
             </Button>
-            <Button variant="primary" disabled={invite.isPending || data?.available === false} onClick={() => invite.mutate(undefined)}>
-              <MailPlus /> {invite.isPending ? "Sending…" : "Send invitation"}
-            </Button>
-          </>
+          ) : (
+            <>
+              <Button variant="ghost" onClick={onClose}>
+                Cancel
+              </Button>
+              <Button variant="primary" disabled={invite.isPending || !data} onClick={() => invite.mutate(undefined)}>
+                <MailPlus /> {invite.isPending ? "Sending…" : "Send invitation"}
+              </Button>
+            </>
+          )
         }
       >
-        {data?.available === false ? (
-          <p className="rounded-lg bg-secondary px-3 py-2 text-sm text-secondary">Invitations need Webrizen sign-in, which isn't set up for this installation.</p>
+        {link ? (
+          <div className="flex gap-2">
+            <Input value={link} readOnly className="flex-1 font-mono text-xs" onFocus={(e) => e.target.select()} />
+            <Button variant="secondary" onClick={() => void navigator.clipboard.writeText(link).then(() => toast.success("Link copied"))}>
+              <Copy /> Copy
+            </Button>
+          </div>
         ) : (
           <div className="space-y-4">
+            {(data?.methods.length ?? 0) > 1 ? (
+              <Field label="Sign in with">
+                <Select value={via} onChange={(ev) => setVia(ev.target.value as Via)}>
+                  {data!.methods.map((m) => (
+                    <option key={m} value={m}>
+                      {VIA_TEXT[m].label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            ) : null}
             <Field label="Role" hint="What they can do in Operant. You can change it any time under Settings → Roles & access.">
               <Select value={role ?? ""} onChange={(ev) => setPicked(ev.target.value)}>
                 {(data?.roles ?? []).map((r) => (

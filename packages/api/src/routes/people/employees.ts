@@ -1,3 +1,4 @@
+import { memberWithEmail, orgManagedByOperant, sendInvitation } from "../../accounts/service.ts";
 import { isIsoDate, todayIn } from "@operant/core";
 import {
   departments,
@@ -252,9 +253,12 @@ export const employeeRoutes = new Hono<AppEnv>()
       .from(roles)
       .where(eq(roles.orgId, org.id))
       .orderBy(sql`${roles.isDefault} desc`, asc(roles.position));
+    const webrizen = Boolean(directory && c.get("viewer")?.accessToken) && !(await orgManagedByOperant(db, org.id));
     return c.json({
       roles: rows,
-      available: Boolean(directory && c.get("viewer")?.accessToken),
+      available: true,
+      /** How invitations can go out: an Operant account (email and password) always; Webrizen when signed in with it. */
+      methods: webrizen ? ["webrizen", "operant"] : ["operant"],
     });
   })
 
@@ -414,14 +418,18 @@ export const employeeRoutes = new Hono<AppEnv>()
     },
   )
 
-  /** Ask Webrizen to email them an invitation to the organization, so they can sign in. */
+  /**
+   * Invite them to sign in: with an Operant account (email and password), or through Webrizen
+   * (an invitation to the Webrizen organization). Defaults to Webrizen where it's available.
+   */
   .post(
     "/employees/:id/invite",
     requirePermission("employee", "create"),
     /** role: one of the organization's role ids, or left out for the default role. */
-    validate("json", z.object({ role: z.uuid().optional() })),
+    validate("json", z.object({ role: z.uuid().optional(), via: z.enum(["webrizen", "operant"]).optional() })),
     async (c) => {
-      const { db, directory } = c.get("deps");
+      const deps = c.get("deps");
+      const { db, directory } = deps;
       const org = c.get("org");
       const { role } = c.req.valid("json");
       const roleId = role ?? (await defaultRole(db, org.id))?.id ?? null;
@@ -437,11 +445,30 @@ export const employeeRoutes = new Hono<AppEnv>()
       if (e.signIn === "active") throw new HTTPException(409, { message: `${e.fullName} can already sign in.` });
       if (e.status === "offboarded") throw new HTTPException(409, { message: "This person has been offboarded." });
       const accessToken = c.get("viewer")?.accessToken;
-      if (!directory || !accessToken) throw new HTTPException(501, { message: "Invitations need Webrizen sign-in, which isn't set up here." });
+      const webrizen = Boolean(directory && accessToken) && !(await orgManagedByOperant(db, org.id));
+      const via = c.req.valid("json").via ?? (webrizen ? "webrizen" : "operant");
 
+      if (via === "operant") {
+        if (await memberWithEmail(db, org.id, e.workEmail)) throw new HTTPException(409, { message: `${e.workEmail} is already in ${org.name}.` });
+        const viewer = c.get("viewer")!;
+        const result = await sendInvitation(deps, {
+          orgId: org.id,
+          orgName: org.name,
+          email: e.workEmail,
+          name: e.fullName,
+          roleId,
+          admin: false,
+          inviter: { id: viewer.userId, name: viewer.name },
+        });
+        await db.update(employees).set({ invitedAt: new Date(), invitedRole: roleId }).where(eq(employees.id, e.id));
+        await audit(c, "employee.invited", { type: "employee", id: e.id }, { email: e.workEmail, role: role ?? "default", via });
+        return c.json({ invitedAt: new Date().toISOString(), expiresAt: result.expiresAt.toISOString(), link: result.link, emailed: result.mail.sent });
+      }
+
+      if (!webrizen) throw new HTTPException(501, { message: "Webrizen invitations need you to be signed in with Webrizen." });
       // Remember the role: it applies when they first open Operant.
       await db.update(employees).set({ invitedRole: roleId }).where(eq(employees.id, e.id));
-      const result = await directory.invite({ email: e.workEmail, name: e.fullName, accessToken });
+      const result = await directory!.invite({ email: e.workEmail, name: e.fullName, accessToken: accessToken! });
       if (!result.ok) {
         const status = result.code === "already_member" ? 409 : result.code === "not_allowed" || result.code === "not_a_member" ? 403 : 502;
         const message =
@@ -453,7 +480,7 @@ export const employeeRoutes = new Hono<AppEnv>()
         throw new HTTPException(status as 403 | 409 | 422 | 502, { message });
       }
       await db.update(employees).set({ invitedAt: new Date() }).where(eq(employees.id, e.id));
-      await audit(c, "employee.invited", { type: "employee", id: e.id }, { email: e.workEmail, role: role ?? "default" });
+      await audit(c, "employee.invited", { type: "employee", id: e.id }, { email: e.workEmail, role: role ?? "default", via });
       return c.json({ invitedAt: new Date().toISOString(), expiresAt: result.expiresAt });
     },
   )

@@ -9,6 +9,7 @@ import type { AppEnv } from "../context.ts";
 import { notFound } from "../helpers.ts";
 import { requirePermission } from "../middleware.ts";
 import { ensureOrgRoles } from "../roles.ts";
+import { orgManagedByOperant } from "../accounts/service.ts";
 import { validate } from "../validate.ts";
 
 /*
@@ -151,6 +152,7 @@ export const roleRoutes = new Hono<AppEnv>()
         roles: members.roles,
         roleId: members.roleId,
         status: members.status,
+        auth: members.auth,
         lastSeenAt: members.lastSeenAt,
       })
       .from(members)
@@ -165,23 +167,38 @@ export const roleRoutes = new Hono<AppEnv>()
   .patch(
     "/access/:memberId",
     requirePermission("settings", "manage"),
-    validate("json", z.object({ roleId: z.uuid().nullable().optional(), blocked: z.boolean().optional() })),
+    validate("json", z.object({ roleId: z.uuid().nullable().optional(), blocked: z.boolean().optional(), admin: z.boolean().optional() })),
     async (c) => {
       const { db } = c.get("deps");
       const org = c.get("org");
+      const viewer = c.get("viewer")!;
       const v = c.req.valid("json");
       const [m] = await db
-        .select({ id: members.id, userId: members.userId, email: members.email, roles: members.roles, status: members.status })
+        .select({ id: members.id, userId: members.userId, email: members.email, roles: members.roles, status: members.status, auth: members.auth })
         .from(members)
         .where(and(eq(members.orgId, org.id), eq(members.id, c.req.param("memberId"))))
         .limit(1);
       if (!m) notFound("Person not found");
-      if (isOrgAdminRole(m.roles)) {
-        throw new HTTPException(409, { message: "Owners and admins can do everything in Operant. Change their organization role in Webrizen." });
+      const self = m.userId === viewer.userId;
+      const operantOrg = await orgManagedByOperant(db, org.id);
+
+      if (v.admin !== undefined) {
+        // Only organizations Operant runs itself have Operant admins; Webrizen's come from Webrizen.
+        if (!operantOrg) throw new HTTPException(409, { message: "Admins for this organization are set in Webrizen." });
+        if (!isOrgAdminRole(viewer.org?.roles ?? [])) throw new HTTPException(403, { message: "Only the owner and admins can change who is an admin." });
+        if (self) throw new HTTPException(409, { message: "You can't change your own admin access." });
+        if (m.roles.includes("owner")) throw new HTTPException(409, { message: "The owner always has full access." });
+        if (m.status === "removed") throw new HTTPException(409, { message: "They've left the organization." });
+      } else if (isOrgAdminRole(m.roles)) {
+        throw new HTTPException(409, {
+          message: operantOrg
+            ? "Owners and admins can do everything in Operant. Remove their admin access first."
+            : "Owners and admins can do everything in Operant. Change their organization role in Webrizen.",
+        });
       }
       if (v.roleId) await roleIn(db, org.id, v.roleId);
       if (v.blocked !== undefined) {
-        if (m.userId === c.get("viewer")!.userId) throw new HTTPException(409, { message: "You can't turn off your own access." });
+        if (self) throw new HTTPException(409, { message: "You can't turn off your own access." });
         if (m.status === "removed") throw new HTTPException(409, { message: "They've left the organization." });
       }
       await db
@@ -189,11 +206,13 @@ export const roleRoutes = new Hono<AppEnv>()
         .set({
           ...(v.roleId !== undefined ? { roleId: v.roleId } : {}),
           ...(v.blocked !== undefined ? { status: v.blocked ? ("blocked" as const) : ("active" as const) } : {}),
+          ...(v.admin !== undefined ? { roles: v.admin ? ["admin"] : [] } : {}),
           updatedAt: new Date(),
         })
         .where(eq(members.id, m.id));
       if (v.roleId !== undefined) await audit(c, "member.role_changed", { type: "member", id: m.id }, { email: m.email, roleId: v.roleId });
       if (v.blocked !== undefined) await audit(c, v.blocked ? "member.blocked" : "member.unblocked", { type: "member", id: m.id }, { email: m.email });
+      if (v.admin !== undefined) await audit(c, v.admin ? "member.made_admin" : "member.admin_removed", { type: "member", id: m.id }, { email: m.email });
       return c.json({ ok: true });
     },
   );

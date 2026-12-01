@@ -1,5 +1,5 @@
 import { DEFAULT_TERMS, PILLARS, type Terms } from "@operant/core";
-import { auditEvents, members, notifications, orgSettings } from "@operant/db";
+import { auditEvents, members, notifications, orgs, orgSettings } from "@operant/db";
 import { and, desc, eq, ilike, isNull, lt, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -13,11 +13,15 @@ export const coreRoutes = new Hono<AppEnv>()
     const viewer = c.get("viewer")!;
     const org = c.get("org");
     const { db, edition } = c.get("deps");
-    const [settings] = await db.select().from(orgSettings).where(eq(orgSettings.orgId, org.id));
+    const [[settings], [row]] = await Promise.all([
+      db.select().from(orgSettings).where(eq(orgSettings.orgId, org.id)),
+      db.select({ externalId: orgs.externalId }).from(orgs).where(eq(orgs.id, org.id)),
+    ]);
     const terms: Terms = { ...DEFAULT_TERMS, ...(settings?.terms ?? {}) };
     return c.json({
       edition,
-      user: { id: viewer.userId, email: viewer.email, name: viewer.name, image: viewer.image },
+      /** auth: how they signed in (Webrizen SSO, or an Operant account with email and password). */
+      user: { id: viewer.userId, email: viewer.email, name: viewer.name, image: viewer.image, auth: viewer.auth ?? "webrizen" },
       org: {
         id: org.id,
         name: org.name,
@@ -27,6 +31,8 @@ export const coreRoutes = new Hono<AppEnv>()
         /** Their Operant role's name; null for owners and admins (they can do everything). */
         roleName: viewer.org?.roleName ?? null,
         permissions: viewer.org?.permissions ?? {},
+        /** webrizen: people and admins come from a Webrizen organization. operant: managed here only. */
+        managedBy: row?.externalId ? "webrizen" : "operant",
       },
       settings: {
         terms,

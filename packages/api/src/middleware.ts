@@ -23,7 +23,8 @@ export const requireOrg = createMiddleware<AppEnv>(async (c, next) => {
     .select({ id: orgs.id, name: orgs.name, slug: orgs.slug, status: members.status })
     .from(orgs)
     .leftJoin(members, and(eq(members.orgId, orgs.id), eq(members.userId, viewer.userId)))
-    .where(eq(orgs.externalId, viewer.org.id))
+    // Operant accounts carry our own org id; Webrizen sessions carry Webrizen's.
+    .where(viewer.org.local ? eq(orgs.id, viewer.org.id) : eq(orgs.externalId, viewer.org.id))
     .limit(1);
 
   if (row?.status === "removed") throw new HTTPException(403, { message: "You no longer have access to this organization" });
@@ -31,7 +32,9 @@ export const requireOrg = createMiddleware<AppEnv>(async (c, next) => {
     throw new HTTPException(403, { message: `Your access to Operant at ${row.name} has been turned off. Ask an admin there if this is a mistake.` });
   }
 
-  const org = row?.status === "active" ? { id: row.id, name: row.name, slug: row.slug } : await syncViewer(db, viewer);
+  // Webrizen members are added on first sight; Operant accounts only join through an invitation.
+  const org =
+    row?.status === "active" ? { id: row.id, name: row.name, slug: row.slug } : viewer.org.local ? null : await syncViewer(db, viewer);
   if (!org) throw new HTTPException(403, { message: "No organization selected" });
   c.set("org", org);
   if (viewer.org.useOrgRole) {

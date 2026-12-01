@@ -3,7 +3,12 @@ import {
   consoleMailer,
   createApi,
   createSecretBox,
-  findOrg,
+  endLocalSession,
+  findViewerOrg,
+  LOCAL_SESSION_COOKIE,
+  localAuthRoutes,
+  localSessionId,
+  localViewer,
   LocalFileStore,
   localFileRoutes,
   MemoryRealtime,
@@ -40,7 +45,7 @@ interface LoginTx {
 }
 
 function toViewer(s: SessionData): Viewer {
-  return { userId: s.user.id, email: s.user.email, name: s.user.name, image: s.user.image, org: s.org, accessToken: s.accessToken };
+  return { userId: s.user.id, email: s.user.email, name: s.user.name, image: s.user.image, org: s.org, accessToken: s.accessToken, auth: "webrizen" };
 }
 
 async function connectDb(env: Env): Promise<Db> {
@@ -115,8 +120,14 @@ export async function createCloudApp(env: Env) {
   // The client portal is its own site and uploads files too.
   app.use(csrf({ origin: [env.APP_URL, env.PORTAL_URL] }));
 
-  // Resolve (and silently refresh) the session for every request.
+  // Resolve (and silently refresh) the session for every request: Webrizen SSO, else an Operant account.
   app.use(async (c, next) => {
+    const localId = await localSessionId(c);
+    const local = localId ? await localViewer(db, localId) : null;
+    if (local) {
+      viewers.set(c.req.raw, local);
+      return next();
+    }
     let session = await readSession(c, key);
     if (session && session.accessToken && session.expiresAt - 60 < Date.now() / 1000) {
       const renewed = await refreshSession(env, session);
@@ -136,7 +147,14 @@ export async function createCloudApp(env: Env) {
 
   /* ---------------- Auth ---------------- */
 
-  app.get("/auth/config", (c) => c.json({ sso: env.ssoConfigured, devAuth: env.devAuth }));
+  app.get("/auth/config", (c) => c.json({ sso: env.ssoConfigured, devAuth: env.devAuth, password: true, signUp: env.PASSWORD_SIGN_UP }));
+
+  /* Operant accounts (email and password). Starting one of these sessions ends a Webrizen one. */
+  app.use("/auth/local/*", async (c, next) => {
+    await next();
+    if (c.res.ok && c.res.headers.getSetCookie().some((h) => h.startsWith(`${LOCAL_SESSION_COOKIE}=`) && !h.includes("Max-Age=0"))) clearSession(c);
+  });
+  app.route("/auth/local", localAuthRoutes(apiDeps, { signUp: env.PASSWORD_SIGN_UP }));
 
   app.get("/auth/login", async (c) => {
     const returnTo = safeReturnTo(c.req.query("returnTo"));
@@ -173,6 +191,7 @@ export async function createCloudApp(env: Env) {
         expectedState: tx.state,
       });
       const session = tokensToSession(tokens, await identityFromTokens(config, tokens, ""));
+      await endLocalSession(c, db);
       await writeSession(c, session, key, secure);
       const org = await syncViewer(db, toViewer(session));
       // Best effort: bring the people directory up to date (token refreshes keep it current).
@@ -185,6 +204,7 @@ export async function createCloudApp(env: Env) {
   });
 
   app.post("/auth/logout", async (c) => {
+    if (await localSessionId(c)) await endLocalSession(c, db);
     const session = await readSession(c, key);
     clearSession(c);
     if (env.ssoConfigured && session?.idToken) {
@@ -212,6 +232,7 @@ export async function createCloudApp(env: Env) {
         },
         expiresAt: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 7,
       };
+      await endLocalSession(c, db);
       await writeSession(c, session, key, secure);
       await syncViewer(db, toViewer(session));
       return c.redirect(safeReturnTo(c.req.query("returnTo")));
@@ -224,7 +245,7 @@ export async function createCloudApp(env: Env) {
     const viewer = viewers.get(c.req.raw);
     if (!viewer?.org) return c.json({ error: "Sign in required" }, 401);
     if (!env.SUPABASE_JWT_SECRET || !env.SUPABASE_URL || !env.SUPABASE_PUBLISHABLE_KEY) return c.json({ enabled: false });
-    const org = await findOrg(db, viewer.org.id);
+    const org = await findViewerOrg(db, viewer);
     if (!org) return c.json({ error: "Unknown organization" }, 403);
     const { token, expiresIn } = await mintSupabaseToken(env, viewer.userId, org.id);
     c.header("cache-control", "no-store");

@@ -32,7 +32,7 @@ export const orgs = pgTable(
   "orgs",
   {
     id: id(),
-    /** Webrizen SSO organization id (cloud). Null in the offline edition. */
+    /** Webrizen SSO organization id. Null for organizations Operant manages itself (email and password sign-in). */
     externalId: text("external_id"),
     name: text("name").notNull(),
     slug: text("slug").notNull(),
@@ -81,6 +81,11 @@ export const members = pgTable(
     roleId: uuid("role_id").references(() => roles.id, { onDelete: "set null" }),
     /** removed: gone from the organization. blocked: still in it, but turned off in Operant (offboarding). */
     status: text("status", { enum: ["active", "removed", "blocked"] }).notNull().default("active"),
+    /**
+     * How they sign in. webrizen: Webrizen SSO, and Webrizen says who is in the organization.
+     * local: Operant's own email and password account (local_users), managed only in Operant.
+     */
+    auth: text("auth", { enum: ["webrizen", "local"] }).notNull().default("webrizen"),
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -167,8 +172,9 @@ export const webhookReceipts = pgTable("webhook_receipts", {
   receivedAt: createdAt(),
 }).enableRLS();
 
-/* ---------- Offline edition only: local accounts ---------- */
+/* ---------- Operant's own accounts: email and password ---------- */
 
+/** One account per email, across organizations. Memberships are members rows with auth = local. */
 export const localUsers = pgTable(
   "local_users",
   {
@@ -176,6 +182,13 @@ export const localUsers = pgTable(
     email: text("email").notNull(),
     name: text("name").notNull(),
     passwordHash: text("password_hash").notNull(),
+    /** Set once they've proven the address (sign-up code, invitation or reset link). */
+    emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
+    /** Wrong passwords in a row; resets on success. Sign-in pauses at lockedUntil. */
+    failedLogins: integer("failed_logins").notNull().default(0),
+    lockedUntil: timestamp("locked_until", { withTimezone: true }),
+    /** The organization they were last in, opened on their next sign-in. */
+    lastOrgId: uuid("last_org_id").references(() => orgs.id, { onDelete: "set null" }),
     disabledAt: timestamp("disabled_at", { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -191,12 +204,60 @@ export const localSessions = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => localUsers.id, { onDelete: "cascade" }),
+    /** The organization this session is working in. */
+    orgId: uuid("org_id").references(() => orgs.id, { onDelete: "set null" }),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
     ip: text("ip"),
     userAgent: text("user_agent"),
     createdAt: createdAt(),
   },
   (t) => [index("local_sessions_user_idx").on(t.userId)],
+).enableRLS();
+
+/**
+ * One-time codes and links for accounts (only a hash is kept): sign-up codes, password resets.
+ * A pending sign-up keeps what was entered in data until the code is confirmed.
+ */
+export const localTokens = pgTable(
+  "local_tokens",
+  {
+    id: id(),
+    purpose: text("purpose", { enum: ["sign_up", "reset_password"] }).notNull(),
+    email: text("email").notNull(),
+    userId: uuid("user_id").references(() => localUsers.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull(),
+    data: jsonb("data").$type<Record<string, string>>().notNull().default({}),
+    attempts: integer("attempts").notNull().default(0),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("local_tokens_email_idx").on(t.purpose, sql`lower(${t.email})`, t.createdAt), uniqueIndex("local_tokens_hash_key").on(t.tokenHash)],
+).enableRLS();
+
+/** Invitations to an organization with an Operant account (email and password). */
+export const invitations = pgTable(
+  "invitations",
+  {
+    id: id(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id, { onDelete: "cascade" }),
+    email: text("email").notNull(),
+    name: text("name"),
+    /** Their Operant role; null means the default role. */
+    roleId: uuid("role_id").references(() => roles.id, { onDelete: "set null" }),
+    /** Join as an admin (organizations Operant manages itself only). */
+    admin: boolean("admin").notNull().default(false),
+    invitedBy: text("invited_by"),
+    tokenHash: text("token_hash").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("invitations_token_key").on(t.tokenHash), index("invitations_org_idx").on(t.orgId, sql`lower(${t.email})`)],
 ).enableRLS();
 
 /** Each organization's own roles: a name and what it can do. Owners and admins don't need one. */

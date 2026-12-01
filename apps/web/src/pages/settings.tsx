@@ -8,6 +8,7 @@ import { PageHeader } from "../components/app-shell.tsx";
 import { api, type Me } from "../lib/api.ts";
 import { MAIN_NAV } from "../lib/nav.ts";
 import { useTheme } from "../lib/theme.ts";
+import { AccountCard } from "./account-settings.tsx";
 
 export function OrgSettingsPage({ me }: { me: Me }) {
   const canManage = can(me.org.permissions, "settings", "manage");
@@ -302,7 +303,7 @@ function dayLabel(day: string) {
   return d.toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" });
 }
 
-export function PreferencesPage() {
+export function PreferencesPage({ me }: { me: Me }) {
   const [pref, setPref] = useTheme();
   const options = [
     { key: "dark", label: "Dark", icon: Moon, preview: "bg-[#0c0e12]" },
@@ -312,9 +313,11 @@ export function PreferencesPage() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-6 p-6 sm:p-8">
-      <PageHeader title="Preferences" description="These apply to this device only." />
+      <PageHeader title="Preferences" description="Your account, and how Operant looks on this device." />
+      <AccountCard me={me} />
       <Card className="p-6">
         <h2 className="text-lg font-bold">Theme</h2>
+        <p className="mt-1 text-sm text-tertiary">Applies to this device only.</p>
         <div className="mt-4 grid gap-3 sm:grid-cols-3">
           {options.map((o) => (
             <button

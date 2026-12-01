@@ -17,15 +17,16 @@ pnpm dev
 Open http://localhost:5173.
 
 - With no configuration, the API uses an **embedded Postgres** (stored in `apps/cloud/.data/`).
-- You sign in with a **local demo account**.
-- To sign in with Webrizen SSO, copy `apps/cloud/.env.example` to `apps/cloud/.env.local` and fill in the SSO values.
+- Create an **Operant account** (email and password) from the sign-in page, or use the **local demo account**.
+  Without an email service, sign-up codes, invitation and password-reset links are printed in the API's console.
+- To sign in with Webrizen SSO too, copy `apps/cloud/.env.example` to `apps/cloud/.env.local` and fill in the SSO values.
 
 ## Repository layout
 
 | Path | What it is |
 |---|---|
 | `apps/web` | React SPA: the whole product UI, used by both editions |
-| `apps/cloud` | Cloud edition server: Webrizen SSO login, sessions, Supabase adapters |
+| `apps/cloud` | Cloud edition server: sign-in (Operant accounts and Webrizen SSO), sessions, Supabase adapters |
 | `apps/desktop` | Offline edition (Electron), coming in Phase 5 |
 | `packages/api` | Edition-agnostic API (Hono) |
 | `packages/db` | Drizzle schema and SQL migrations (Supabase Postgres and PGlite) |

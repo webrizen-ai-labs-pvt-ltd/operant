@@ -29,6 +29,11 @@ const schema = z.object({
   EMAIL_FROM: z.string().default("Operant <no-reply@webrizen.com>"),
 
   CRON_SECRET: optional,
+  /** Anyone can create an Operant account and organization with email and password. "false": invitations only. */
+  PASSWORD_SIGN_UP: z
+    .string()
+    .optional()
+    .transform((v) => v !== "false" && v !== "0"),
   DEV_AUTH: z
     .string()
     .optional()
@@ -50,7 +55,8 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
   const env = parsed.data;
   const isProd = env.NODE_ENV === "production";
   const ssoConfigured = Boolean(env.WEBRIZEN_SSO_CLIENT_ID && env.WEBRIZEN_SSO_CLIENT_SECRET);
-  if (isProd && !ssoConfigured) throw new Error("Webrizen SSO client credentials are required in production");
+  // Webrizen SSO is optional: people can always sign in with an Operant account (email and password).
+  if (isProd && !ssoConfigured) console.warn("Webrizen SSO isn't configured: only email and password sign-in is available");
   if (isProd && !env.DATABASE_URL) throw new Error("DATABASE_URL is required in production");
   return { ...env, isProd, ssoConfigured, devAuth: env.DEV_AUTH && !isProd };
 }

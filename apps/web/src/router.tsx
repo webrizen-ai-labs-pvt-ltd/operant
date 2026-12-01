@@ -2,7 +2,8 @@ import { Button, Logo } from "@operant/ui";
 import { createRootRoute, createRoute, createRouter, Link } from "@tanstack/react-router";
 import { MeContext, useViewer } from "./lib/viewer.ts";
 import { AppShell } from "./components/app-shell.tsx";
-import { ApiError, signIn, signOut, useMe } from "./lib/api.ts";
+import { ApiError, signIn, signOut, useAccount, useMe } from "./lib/api.ts";
+import { AccountOrgPicker } from "./components/org-switcher.tsx";
 import { ChannelPage, CollabIndexPage, DecisionsPage, MentionsPage } from "./pages/collab/channel.tsx";
 import { CollabLayout } from "./pages/collab/layout.tsx";
 import { ClientPage, ClientsPage } from "./pages/finance/clients.tsx";
@@ -44,6 +45,14 @@ function Splash() {
 }
 
 function NoOrganization({ reason }: { reason: string }) {
+  // Operant accounts pick or start an organization here; Webrizen accounts do it in Webrizen.
+  const account = useAccount();
+  if (account.isLoading) return <Splash />;
+  if (account.data) return <AccountOrgPicker reason={reason} onSignOut={() => void signOut()} />;
+  return <WebrizenNoOrganization reason={reason} />;
+}
+
+function WebrizenNoOrganization({ reason }: { reason: string }) {
   const removed = /no longer have access/i.test(reason);
   return (
     <div className="flex min-h-dvh items-center justify-center p-6">
@@ -182,7 +191,7 @@ const routeTree = rootRoute.addChildren([
   page("/settings/roles", () => <RolesSettingsPage me={useViewer()} />),
   page("/settings/email", () => <EmailSettingsPage me={useViewer()} />),
   page("/settings/audit", () => <AuditPage me={useViewer()} />),
-  page("/settings/preferences", () => <PreferencesPage />),
+  page("/settings/preferences", () => <PreferencesPage me={useViewer()} />),
   page("/help", () => <HelpPage me={useViewer()} />),
   page("/help/$slug", () => <HelpArticlePage me={useViewer()} />),
 ]);

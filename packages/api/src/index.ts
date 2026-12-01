@@ -14,6 +14,7 @@ import { collabRoutes } from "./routes/collab.ts";
 import { eventRoutes } from "./routes/events.ts";
 import { homeRoutes } from "./routes/home.ts";
 import { roleRoutes } from "./routes/roles.ts";
+import { userRoutes } from "./routes/users.ts";
 import { financeDocumentRoutes } from "./finance/document-routes.ts";
 import { installmentRoutes } from "./finance/installment-routes.ts";
 import { emailRoutes } from "./email/email-routes.ts";
@@ -49,12 +50,15 @@ const pillars = new Hono<AppEnv>()
   // Settings → Email
   .route("/", emailRoutes)
   // Settings → Roles & access
-  .route("/", roleRoutes);
+  .route("/", roleRoutes)
+  .route("/", userRoutes);
 
 export type { ActiveOrg, ApiDeps, AppEnv, DirectoryInviter } from "./context.ts";
 export { audit } from "./audit.ts";
 export { requireOrg, requirePermission } from "./middleware.ts";
-export { findOrg, type MemberSnapshot, reconcileMembers, syncViewer } from "./sync.ts";
+export { findOrg, findViewerOrg, type MemberSnapshot, reconcileMembers, syncViewer } from "./sync.ts";
+export { localAuthRoutes, type LocalAuthOptions } from "./accounts/auth-routes.ts";
+export { endLocalSession, LOCAL_SESSION_COOKIE, localSessionId, localViewer } from "./accounts/sessions.ts";
 export { validate } from "./validate.ts";
 export { LocalFileStore, localFileRoutes } from "./adapters/local-files.ts";
 export { consoleMailer, noopRealtime } from "./adapters/noop.ts";

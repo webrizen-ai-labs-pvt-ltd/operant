@@ -9,6 +9,8 @@ export interface Viewer {
   org: ViewerOrg | null;
   /** Cloud: the person's Webrizen access token, for calls Webrizen makes on their behalf. */
   accessToken?: string;
+  /** How they signed in: Webrizen SSO, or an Operant account (email and password). */
+  auth?: "webrizen" | "local";
 }
 
 export interface ViewerOrg {
@@ -25,4 +27,9 @@ export interface ViewerOrg {
   useOrgRole?: boolean;
   /** Name of the member's Operant role, once resolved. */
   roleName?: string;
+  /**
+   * Operant account sign-in: id is our own org row id, and the membership already exists.
+   * Otherwise id is the identity provider's organization id.
+   */
+  local?: boolean;
 }

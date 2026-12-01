@@ -40,6 +40,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { type Me, signIn, signOut } from "../lib/api.ts";
+import { OrgSwitcherDialog } from "./org-switcher.tsx";
 import { useDetailCrumb } from "../lib/breadcrumbs.ts";
 import { useChannels } from "../lib/collab.ts";
 import { useHome } from "../lib/home.ts";
@@ -147,84 +148,93 @@ const THEMES = [
 
 /** The signed-in person at the foot of the sidebar; opens the account menu. */
 function AccountMenu({ me }: { me: Me }) {
+  const [switching, setSwitching] = useState(false);
   const [pref, setPref] = useTheme();
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          className="group flex w-full items-center gap-3 rounded-xl p-2 text-left outline-focus-ring transition hover:bg-primary_hover focus-visible:outline-2 data-[state=open]:bg-primary_hover"
-        >
-          <span className="relative">
-            <Avatar name={me.user.name} src={me.user.image} className="size-10" />
-            <span className="absolute right-1 bottom-1 size-2.5 rounded-full bg-fg-success-secondary ring-[1.5px] ring-bg-primary" />
-          </span>
-          <span className="min-w-0 flex-1 leading-tight">
-            <span className="block truncate text-sm font-semibold text-primary">{me.user.name}</span>
-            <span className="block truncate text-sm text-tertiary">{me.user.email || me.org.name}</span>
-          </span>
-          <ChevronsUpDown className="size-4 shrink-0 text-fg-quaternary group-hover:text-fg-quaternary_hover" />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="start" sideOffset={8} className="w-[248px]">
-        <div className="flex items-center gap-3 px-4 py-3">
-          <Avatar name={me.user.name} src={me.user.image} className="size-10" />
-          <div className="min-w-0 leading-tight">
-            <div className="truncate text-sm font-semibold text-primary">{me.user.name}</div>
-            <div className="truncate text-sm text-tertiary">{me.user.email}</div>
-          </div>
-        </div>
-        <DropdownMenuSeparator />
-        <DropdownMenuLabel>Organization</DropdownMenuLabel>
-        <div className="mx-1.5 mb-1 flex items-center gap-2.5 rounded-md px-2.5 py-2">
-          <span className="flex size-6 items-center justify-center rounded-md bg-brand-solid text-[11px] font-bold text-white shadow-xs-skeuomorphic">
-            {me.org.name.slice(0, 1).toUpperCase()}
-          </span>
-          <span className="min-w-0 flex-1 leading-tight">
-            <span className="block truncate text-sm font-semibold text-secondary">{me.org.name}</span>
-            <span className="block truncate text-xs capitalize text-tertiary">{me.org.roleName ?? (me.org.roles.join(", ") || "member")}</span>
-          </span>
-        </div>
-        {me.edition === "cloud" ? (
-          <DropdownMenuItem onSelect={() => signIn("/")}>
-            <ArrowLeftRight />
-            Switch organization
-          </DropdownMenuItem>
-        ) : null}
-        <DropdownMenuSeparator />
-        <DropdownMenuLabel>Theme</DropdownMenuLabel>
-        {THEMES.map((t) => (
-          <DropdownMenuItem
-            key={t.key}
-            onSelect={(e) => {
-              e.preventDefault();
-              setPref(t.key);
-            }}
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            className="group flex w-full items-center gap-3 rounded-xl p-2 text-left outline-focus-ring transition hover:bg-primary_hover focus-visible:outline-2 data-[state=open]:bg-primary_hover"
           >
-            <t.icon />
-            <span className="flex-1">{t.label}</span>
-            {pref === t.key ? <Check className="!text-fg-brand-primary" /> : null}
+            <span className="relative">
+              <Avatar name={me.user.name} src={me.user.image} className="size-10" />
+              <span className="absolute right-1 bottom-1 size-2.5 rounded-full bg-fg-success-secondary ring-[1.5px] ring-bg-primary" />
+            </span>
+            <span className="min-w-0 flex-1 leading-tight">
+              <span className="block truncate text-sm font-semibold text-primary">{me.user.name}</span>
+              <span className="block truncate text-sm text-tertiary">{me.user.email || me.org.name}</span>
+            </span>
+            <ChevronsUpDown className="size-4 shrink-0 text-fg-quaternary group-hover:text-fg-quaternary_hover" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent side="top" align="start" sideOffset={8} className="w-[248px]">
+          <div className="flex items-center gap-3 px-4 py-3">
+            <Avatar name={me.user.name} src={me.user.image} className="size-10" />
+            <div className="min-w-0 leading-tight">
+              <div className="truncate text-sm font-semibold text-primary">{me.user.name}</div>
+              <div className="truncate text-sm text-tertiary">{me.user.email}</div>
+            </div>
+          </div>
+          <DropdownMenuSeparator />
+          <DropdownMenuLabel>Organization</DropdownMenuLabel>
+          <div className="mx-1.5 mb-1 flex items-center gap-2.5 rounded-md px-2.5 py-2">
+            <span className="flex size-6 items-center justify-center rounded-md bg-brand-solid text-[11px] font-bold text-white shadow-xs-skeuomorphic">
+              {me.org.name.slice(0, 1).toUpperCase()}
+            </span>
+            <span className="min-w-0 flex-1 leading-tight">
+              <span className="block truncate text-sm font-semibold text-secondary">{me.org.name}</span>
+              <span className="block truncate text-xs capitalize text-tertiary">{me.org.roleName ?? (me.org.roles.join(", ") || "member")}</span>
+            </span>
+          </div>
+          {me.user.auth === "local" ? (
+            <DropdownMenuItem onSelect={() => setSwitching(true)}>
+              <ArrowLeftRight />
+              Switch organization
+            </DropdownMenuItem>
+          ) : me.edition === "cloud" ? (
+            <DropdownMenuItem onSelect={() => signIn("/")}>
+              <ArrowLeftRight />
+              Switch organization
+            </DropdownMenuItem>
+          ) : null}
+          <DropdownMenuSeparator />
+          <DropdownMenuLabel>Theme</DropdownMenuLabel>
+          {THEMES.map((t) => (
+            <DropdownMenuItem
+              key={t.key}
+              onSelect={(e) => {
+                e.preventDefault();
+                setPref(t.key);
+              }}
+            >
+              <t.icon />
+              <span className="flex-1">{t.label}</span>
+              {pref === t.key ? <Check className="!text-fg-brand-primary" /> : null}
+            </DropdownMenuItem>
+          ))}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem asChild>
+            <Link to="/help">
+              <BookOpen />
+              Help and guides
+            </Link>
           </DropdownMenuItem>
-        ))}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem asChild>
-          <Link to="/help">
-            <BookOpen />
-            Help and guides
-          </Link>
-        </DropdownMenuItem>
-        <DropdownMenuItem asChild>
-          <Link to="/settings/preferences">
-            <Settings />
-            Preferences
-          </Link>
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => void signOut()}>
-          <LogOut />
-          Sign out
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+          <DropdownMenuItem asChild>
+            <Link to="/settings/preferences">
+              <Settings />
+              Preferences
+            </Link>
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => void signOut()}>
+            <LogOut />
+            Sign out
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {switching ? <OrgSwitcherDialog onClose={() => setSwitching(false)} /> : null}
+    </>
   );
 }
 
