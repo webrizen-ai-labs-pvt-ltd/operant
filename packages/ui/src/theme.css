@@ -235,16 +235,3 @@
 .org-tree > ul > li::after {
   display: none;
 }
-/* A manager whose reports have no reports of their own: stack them. */
-.org-tree ul.org-stack {
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-}
-.org-tree ul.org-stack > li {
-  padding: 0;
-}
-.org-tree ul.org-stack > li::before,
-.org-tree ul.org-stack > li::after {
-  display: none;
-}

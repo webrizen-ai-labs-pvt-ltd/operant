@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { ChevronDown, Network } from "lucide-react";
 import { useMemo, useState } from "react";
 import { PageHeader } from "../../components/app-shell.tsx";
-import { useOrgChart } from "../../lib/people.ts";
+import { plural, useOrgChart } from "../../lib/people.ts";
 import { PageBody } from "./layout.tsx";
 
 type Node = {
@@ -50,7 +50,6 @@ function Branch({ node, children, depth }: { node: Node; children: Map<string, N
   const kids = children.get(node.id) ?? [];
   const [open, setOpen] = useState(depth < 3);
   const total = useMemo(() => countDescendants(node.id, children), [node.id, children]);
-  const allLeaves = kids.every((k) => !(children.get(k.id) ?? []).length);
 
   return (
     <li>
@@ -67,8 +66,9 @@ function Branch({ node, children, depth }: { node: Node; children: Map<string, N
           <ChevronDown className={cn("size-3 transition-transform", !open && "-rotate-90")} />
         </button>
       ) : null}
+      {/* Direct reports sit side by side on one level; their own teams branch below them. */}
       {open && kids.length ? (
-        <ul className={cn(allLeaves && kids.length > 1 && "org-stack")}>
+        <ul>
           {kids.map((k) => (
             <Branch key={k.id} node={k} children={children} depth={depth + 1} />
           ))}
@@ -109,7 +109,7 @@ export function OrgChartPage() {
         description={
           data && roots.length ? (
             <>
-              <Em tone="var(--people)">{stats.levels} levels</Em>, <Em>{stats.managers} managers</Em>, about <Em>{stats.span.toFixed(1)}</Em> direct reports each. Set managers on each profile.
+              <Em tone="var(--people)">{plural(stats.levels, "level")}</Em>, <Em>{plural(stats.managers, "manager")}</Em>, about <Em>{stats.span.toFixed(1)}</Em> direct reports each. Set managers on each profile.
             </>
           ) : (
             "Who reports to whom. Set managers on each profile."
