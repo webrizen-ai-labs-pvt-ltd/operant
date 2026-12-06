@@ -1,5 +1,5 @@
 import { Avatar, Badge, Button, cn, Textarea } from "@operant/ui";
-import { CheckCircle2, FileText, Paperclip, Send, Upload, X } from "lucide-react";
+import { CheckCircle2, FileText, MessageSquare, Paperclip, Send, Upload, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, type ChecklistItem, type FileRef, fileUrl, type Message, uploadFile, useAction, when } from "../lib/api.ts";
 
@@ -47,12 +47,24 @@ export function Conversation({ slug, messages, postPath, disabled }: { slug: str
   return (
     <div>
       <div className="max-h-[560px] space-y-4 overflow-y-auto pr-1">
-        {messages.length === 0 ? <p className="py-6 text-center text-sm text-tertiary">No messages yet. Ask anything, the team will reply here.</p> : null}
+        {messages.length === 0 ? (
+          <div className="flex flex-col items-center py-8 text-center">
+            <span className="flex size-10 items-center justify-center rounded-full bg-secondary text-fg-quaternary">
+              <MessageSquare className="size-5" />
+            </span>
+            <p className="mt-3 text-sm font-medium text-primary">No messages yet</p>
+            <p className="text-sm text-tertiary">Ask anything. The team will reply here.</p>
+          </div>
+        ) : null}
         {messages.map((m) =>
           m.authorKind === "system" ? (
-            <p key={m.id} className="mx-auto max-w-md text-center text-xs text-tertiary">
-              {m.body} · {when(m.createdAt)}
-            </p>
+            <div key={m.id} className="flex items-center gap-3 text-xs text-tertiary">
+              <span className="h-px flex-1 bg-border-secondary" />
+              <span className="max-w-md text-center">
+                {m.body} · {when(m.createdAt)}
+              </span>
+              <span className="h-px flex-1 bg-border-secondary" />
+            </div>
           ) : m.authorKind === "client" ? (
             <div key={m.id} className="flex flex-col items-end">
               {m.body ? <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-brand-solid px-4 py-2.5 text-sm text-white">{m.body}</div> : null}
@@ -95,7 +107,7 @@ export function Conversation({ slug, messages, postPath, disabled }: { slug: str
       {disabled ? (
         <p className="mt-4 rounded-lg bg-secondary px-3 py-2 text-sm text-tertiary">{disabled}</p>
       ) : (
-        <div className="mt-4 rounded-xl border border-primary bg-primary p-2 shadow-xs focus-within:ring-2 focus-within:ring-brand">
+        <div className="mt-5 rounded-2xl border border-primary bg-primary p-2 shadow-xs transition-shadow focus-within:border-brand focus-within:ring-4 focus-within:ring-brand/15">
           <Textarea
             value={body}
             onChange={(e) => setBody(e.target.value)}
@@ -146,13 +158,24 @@ export function Checklist({ slug, items }: { slug: string; items: ChecklistItem[
   const upload = useAction(async ({ id, files }: { id: string; files: File[] }) => {
     for (const f of files) await uploadFile(slug, f, "client_document", id);
   }, { success: "Uploaded. The team will review it." });
-  if (!items.length) return <p className="text-sm text-tertiary">Nothing needed right now.</p>;
+  if (!items.length) {
+    return (
+      <p className="flex items-center gap-2 text-sm text-tertiary">
+        <CheckCircle2 className="size-4 text-fg-success-primary" /> Nothing needed right now.
+      </p>
+    );
+  }
   const done = items.filter((d) => d.status === "accepted").length;
   return (
     <div>
-      <p className="mb-3 text-sm text-tertiary">
-        {done} of {items.length} accepted
-      </p>
+      <div className="mb-1 flex items-center gap-3 pt-1">
+        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-tertiary" role="progressbar" aria-valuemin={0} aria-valuemax={items.length} aria-valuenow={done} aria-label="Documents accepted">
+          <div className="h-full rounded-full bg-fg-success-primary transition-[width] duration-500" style={{ width: `${(done / items.length) * 100}%` }} />
+        </div>
+        <span className="shrink-0 text-xs font-medium text-tertiary">
+          {done} of {items.length} accepted
+        </span>
+      </div>
       <ul className="divide-y divide-border-secondary">
         {items.map((d) => (
           <li key={d.id} className="py-3">

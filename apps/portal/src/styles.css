@@ -5,3 +5,39 @@
 @plugin "tailwindcss-animate";
 
 @source "../../../packages/ui/src";
+
+/* Portal-only helpers. Shared tokens stay in @operant/ui. */
+@layer components {
+  /* A faint dot grid behind hero areas; fades out towards the bottom. */
+  .dot-grid {
+    background-image: radial-gradient(color-mix(in srgb, var(--color-text-quaternary) 32%, transparent) 1px, transparent 1px);
+    background-size: 18px 18px;
+    mask-image: linear-gradient(to bottom, black 20%, transparent 95%);
+  }
+  /* A soft brand wash for the one thing on a page that needs the client. */
+  .brand-wash {
+    background: linear-gradient(135deg, color-mix(in srgb, var(--color-brand-500) 9%, var(--color-bg-primary)), var(--color-bg-primary) 60%);
+  }
+  /* Interactive cards lift a little; keyboard users get the same ring as buttons. */
+  .card-link {
+    transition: box-shadow 180ms ease, border-color 180ms ease, transform 180ms ease;
+  }
+  .card-link:hover {
+    transform: translateY(-2px);
+  }
+  .card-link:focus-visible,
+  .focus-ring:focus-visible {
+    outline: 2px solid var(--color-brand-500);
+    outline-offset: 2px;
+  }
+}
+
+/* Room for the mobile tab bar and the phone's home indicator. */
+.pb-tabbar {
+  padding-bottom: calc(5rem + env(safe-area-inset-bottom));
+}
+@media (min-width: 1024px) {
+  .pb-tabbar {
+    padding-bottom: 3rem;
+  }
+}
