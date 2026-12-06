@@ -1,9 +1,52 @@
 import { computeTotals, type SupplyType } from "@operant/core";
 import { Button, Input, Select } from "@operant/ui";
 import { GripVertical, Plus, Trash2 } from "lucide-react";
+import { type ComponentProps, useEffect, useState } from "react";
 import { type Line, money, toPaise, toRupees, useItems, useTaxRates } from "../../lib/finance.ts";
 
 export const emptyLine = (taxRate = 18): Line => ({ description: "", quantity: 1, unitPrice: 0, discountPct: 0, taxRate, hsnSac: null, unit: null });
+
+const toNumber = (text: string) => Number(text) || 0;
+const toDiscount = (text: string) => Math.min(100, Number(text) || 0);
+
+/**
+ * A number box that keeps exactly what's being typed ("", "5.", "0.50") while the line holds the
+ * parsed number. It stays the same input the whole time, so focus never jumps out mid-number, and it
+ * still follows changes made from outside, such as picking a saved item that sets the rate.
+ */
+function NumberField({
+  value,
+  onValue,
+  parse,
+  format,
+  ...props
+}: Omit<ComponentProps<typeof Input>, "value" | "onChange" | "type"> & {
+  value: number;
+  onValue: (value: number) => void;
+  parse: (text: string) => number;
+  format: (value: number) => string;
+}) {
+  const [text, setText] = useState(() => format(value));
+  // Only replace the text when the number changed for some other reason than this box's typing.
+  useEffect(() => {
+    setText((t) => (parse(t) === value ? t : format(value)));
+  }, [value]);
+  return (
+    <Input
+      {...props}
+      type="number"
+      inputMode="decimal"
+      value={text}
+      onChange={(e) => {
+        setText(e.target.value);
+        onValue(parse(e.target.value));
+      }}
+      // Tidy up on leaving: "500." becomes "500", a discount over 100 shows as 100.
+      onBlur={() => setText(format(value))}
+      className="text-right font-mono"
+    />
+  );
+}
 
 /** Editable line items with a live tax and total preview. */
 export function LineEditor({
@@ -76,23 +119,13 @@ export function LineEditor({
                   <Input value={l.hsnSac ?? ""} onChange={(e) => update(i, { hsnSac: e.target.value.replace(/\D/g, "").slice(0, 8) || null })} placeholder="998391" className="font-mono" aria-label="HSN/SAC" />
                 </td>
                 <td className="py-1.5 pr-2">
-                  <Input type="number" min={0} step="any" value={l.quantity} onChange={(e) => update(i, { quantity: Number(e.target.value) })} className="text-right font-mono" aria-label="Quantity" />
+                  <NumberField value={l.quantity} onValue={(quantity) => update(i, { quantity })} parse={toNumber} format={String} min={0} step="any" aria-label="Quantity" />
                 </td>
                 <td className="py-1.5 pr-2">
-                  <Input
-                    key={`${i}-${l.itemId ?? ""}-${l.unitPrice}`}
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    defaultValue={l.unitPrice ? toRupees(l.unitPrice) : ""}
-                    onChange={(e) => update(i, { unitPrice: toPaise(e.target.value) })}
-                    placeholder="0.00"
-                    className="text-right font-mono"
-                    aria-label="Rate in rupees"
-                  />
+                  <NumberField value={l.unitPrice} onValue={(unitPrice) => update(i, { unitPrice })} parse={toPaise} format={(p) => (p ? toRupees(p) : "")} min={0} step="0.01" placeholder="0.00" aria-label="Rate in rupees" />
                 </td>
                 <td className="py-1.5 pr-2">
-                  <Input type="number" min={0} max={100} step="any" value={l.discountPct || ""} onChange={(e) => update(i, { discountPct: Math.min(100, Number(e.target.value) || 0) })} placeholder="0" className="text-right font-mono" aria-label="Discount percent" />
+                  <NumberField value={Number(l.discountPct)} onValue={(discountPct) => update(i, { discountPct })} parse={toDiscount} format={(d) => (d ? String(d) : "")} min={0} max={100} step="any" placeholder="0" aria-label="Discount percent" />
                 </td>
                 <td className="py-1.5 pr-2">
                   <Select
