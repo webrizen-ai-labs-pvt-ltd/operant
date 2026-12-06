@@ -1,12 +1,13 @@
 import { can, INDIAN_STATES, isValidGstin, stateOfGstin } from "@operant/core";
-import { Avatar, Button, Card, cn, Dialog, DialogContent, EmptyState, Field, Input, Select, Skeleton, Textarea } from "@operant/ui";
+import { Avatar, Badge, Button, Card, cn, Dialog, DialogContent, EmptyState, Field, Input, Select, Skeleton, Textarea } from "@operant/ui";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { ArrowLeft, Building2, FilePlus2, Mail, Pencil, Phone, Plus, Search, Trash2 } from "lucide-react";
+import { ArrowLeft, Building2, FilePlus2, FileText, Mail, Pencil, Phone, Plus, Search, Trash2 } from "lucide-react";
 import { useDeferredValue, useState } from "react";
 import { PageHeader } from "../../components/app-shell.tsx";
 import { Thread } from "../../components/collab/thread.tsx";
 import { api, type Me } from "../../lib/api.ts";
-import { type ClientInfo, compactMoney, FINANCE_KEYS, money, useClient, useClients, useDocs } from "../../lib/finance.ts";
+import { type ClientInfo, compactMoney, type DocRow, FINANCE_KEYS, money, useClient, useClients, useDocs } from "../../lib/finance.ts";
+import { todayLocal } from "../work/task-bits.tsx";
 import { formatDate, useApiMutation } from "../../lib/people.ts";
 import { FinanceBody, StatusPill } from "./layout.tsx";
 import { displayStatus } from "../../lib/finance.ts";
@@ -230,7 +231,7 @@ export function ClientsPage({ me }: { me: Me }) {
             const collected = cl.billed ? Math.round(((cl.billed - cl.outstanding) / cl.billed) * 100) : 0;
             return (
               <li key={cl.id}>
-                <Link to="/finance/clients/$id" params={{ id: cl.id }} className="group block h-full">
+                <Link to="/clients/$id" params={{ id: cl.id }} className="group block h-full">
                   <Card className="flex h-full flex-col p-5 transition-all group-hover:-translate-y-0.5 group-hover:border-primary">
                     <div className="flex items-start gap-3">
                       <Avatar name={cl.name} className="size-11 rounded-xl text-sm" />
@@ -270,8 +271,92 @@ export function ClientsPage({ me }: { me: Me }) {
           })}
         </ul>
       )}
-      {adding ? <ClientDialog open onOpenChange={setAdding} onSaved={(id) => navigate({ to: "/finance/clients/$id", params: { id } })} /> : null}
+      {adding ? <ClientDialog open onOpenChange={setAdding} onSaved={(id) => navigate({ to: "/clients/$id", params: { id } })} /> : null}
     </FinanceBody>
+  );
+}
+
+/** Where each sent quote stands, newest first. Drafts haven't gone to the client, so they're only counted. */
+function SentQuotesCard({ clientId, clientName, canCreate }: { clientId: string; clientName: string; canCreate: boolean }) {
+  const { data, isLoading } = useDocs({ kind: "quote", clientId });
+  const all = data?.documents ?? [];
+  const today = data?.today ?? todayLocal();
+  const sent = all.filter((d) => d.status !== "draft");
+  const drafts = all.length - sent.length;
+  // A quote still waiting for an answer after its valid-until date has lapsed.
+  const expired = (d: DocRow) => d.status === "sent" && Boolean(d.dueDate && d.dueDate < today);
+  const counts = [
+    { label: "Awaiting reply", n: sent.filter((d) => d.status === "sent" && !expired(d)).length, tone: "collab" as const },
+    { label: "Accepted", n: sent.filter((d) => d.status === "accepted").length, tone: "people" as const },
+    { label: "Declined", n: sent.filter((d) => d.status === "declined").length, tone: "danger" as const },
+    { label: "Expired", n: sent.filter(expired).length, tone: "ember" as const },
+  ].filter((c) => c.n);
+
+  return (
+    <Card>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-secondary px-4 py-3">
+        <div>
+          <h2 className="font-bold">Sent quotes and status</h2>
+          {counts.length ? (
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {counts.map((c) => (
+                <Badge key={c.label} tone={c.tone}>
+                  {c.n} {c.label.toLowerCase()}
+                </Badge>
+              ))}
+            </div>
+          ) : null}
+        </div>
+        {canCreate ? (
+          <Button size="sm" asChild>
+            <Link to="/finance/new" search={{ kind: "quote", clientId }}>
+              <FileText /> New quote
+            </Link>
+          </Button>
+        ) : null}
+      </div>
+      {isLoading ? (
+        <div className="space-y-2 p-4">
+          <Skeleton className="h-5 w-full" />
+          <Skeleton className="h-5 w-2/3" />
+        </div>
+      ) : sent.length === 0 ? (
+        <p className="p-4 text-sm text-tertiary">No quotes sent to {clientName} yet.</p>
+      ) : (
+        <ul className="divide-y divide-border-secondary">
+          {sent.map((d) => (
+            <li key={d.id}>
+              <Link to="/finance/invoices/$id" params={{ id: d.id }} className="block space-y-1 px-4 py-3 text-sm hover:bg-secondary/60">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="truncate font-mono text-xs font-medium text-primary">{d.number}</span>
+                  <StatusPill status={d.status} />
+                </div>
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="text-xs text-tertiary">
+                    Sent {formatDate(d.sentAt?.slice(0, 10) ?? d.issueDate)}
+                    {d.dueDate ? (
+                      <span className={cn(expired(d) && "font-medium text-error-primary")}>
+                        {" · "}
+                        {expired(d) ? "Expired" : "Valid until"} {formatDate(d.dueDate)}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="shrink-0 font-mono">{money(d.total, d.currency)}</span>
+                </div>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+      {drafts ? (
+        <p className="border-t border-secondary px-4 py-2.5 text-xs text-tertiary">
+          {drafts === 1 ? "1 draft quote hasn't" : `${drafts} draft quotes haven't`} been sent yet.{" "}
+          <Link to="/finance/quotes" className="font-medium text-brand-secondary hover:underline">
+            See quotes
+          </Link>
+        </p>
+      ) : null}
+    </Card>
   );
 }
 
@@ -285,7 +370,7 @@ export function ClientPage({ me }: { me: Me }) {
   const archive = useApiMutation(() => api(`clients/${id}`, { method: "PATCH", body: JSON.stringify({ archived: true }) }), {
     invalidate: FINANCE_KEYS,
     success: "Client archived",
-    onSuccess: () => navigate({ to: "/finance/clients" }),
+    onSuccess: () => navigate({ to: "/clients" }),
   });
 
   if (isLoading || !data) {
@@ -303,7 +388,7 @@ export function ClientPage({ me }: { me: Me }) {
 
   return (
     <FinanceBody>
-      <Link to="/finance/clients" className="inline-flex items-center gap-1 text-sm text-tertiary hover:text-primary">
+      <Link to="/clients" className="inline-flex items-center gap-1 text-sm text-tertiary hover:text-primary">
         <ArrowLeft className="size-4" /> {me.settings.terms.client.many}
       </Link>
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -333,7 +418,7 @@ export function ClientPage({ me }: { me: Me }) {
         <div className="space-y-4">
           <Card>
             <div className="flex items-center justify-between border-b border-secondary px-4 py-3">
-              <h2 className="font-bold">Documents</h2>
+              <h2 className="font-bold">Invoices</h2>
               <span className="text-sm">
                 Outstanding <b className="font-mono">{money(outstanding, cl.currency)}</b>
               </span>
@@ -355,6 +440,7 @@ export function ClientPage({ me }: { me: Me }) {
               </ul>
             )}
           </Card>
+          <SentQuotesCard clientId={id} clientName={cl.name} canCreate={can(me.org.permissions, "invoice", "create")} />
           <Card className="p-4 sm:p-6">
             <h2 className="mb-3 font-bold">Notes and discussion</h2>
             <Thread type="client" id={id} placeholder={`Notes about ${cl.name}, or @mention someone`} />

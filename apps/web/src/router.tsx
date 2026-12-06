@@ -1,5 +1,5 @@
 import { Button, Logo } from "@operant/ui";
-import { createRootRoute, createRoute, createRouter, Link } from "@tanstack/react-router";
+import { createRootRoute, createRoute, createRouter, Link, redirect } from "@tanstack/react-router";
 import { MeContext, useViewer } from "./lib/viewer.ts";
 import { AppShell } from "./components/app-shell.tsx";
 import { ApiError, signIn, signOut, useAccount, useMe } from "./lib/api.ts";
@@ -8,7 +8,7 @@ import { ChannelPage, CollabIndexPage, DecisionsPage, MentionsPage } from "./pag
 import { CollabLayout } from "./pages/collab/layout.tsx";
 import { ClientPage, ClientsPage } from "./pages/finance/clients.tsx";
 import { DocumentPage, DocumentsPage, NewDocumentPage } from "./pages/finance/documents.tsx";
-import { FinanceLayout } from "./pages/finance/layout.tsx";
+import { ClientsLayout, FinanceLayout } from "./pages/finance/layout.tsx";
 import { FinanceSettingsPage, PaymentsPage, RetainersPage } from "./pages/finance/more.tsx";
 import { FinanceOverviewPage } from "./pages/finance/overview.tsx";
 import { HomePage } from "./pages/home.tsx";
@@ -137,6 +137,8 @@ const collabRoute = createRoute({ getParentRoute: () => rootRoute, path: "/colla
 const collabPage = <P extends string>(path: P, Component: () => React.ReactNode) =>
   createRoute({ getParentRoute: () => collabRoute, path, component: Component });
 
+const clientsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/clients", component: ClientsLayout });
+
 const financeRoute = createRoute({ getParentRoute: () => rootRoute, path: "/finance", component: FinanceLayout });
 const financePage = <P extends string>(
   path: P,
@@ -171,6 +173,10 @@ const routeTree = rootRoute.addChildren([
     collabPage("mentions", () => <MentionsPage />),
     collabPage("decisions", () => <DecisionsPage />),
   ]),
+  clientsRoute.addChildren([
+    createRoute({ getParentRoute: () => clientsRoute, path: "/", component: () => <ClientsPage me={useViewer()} /> }),
+    createRoute({ getParentRoute: () => clientsRoute, path: "$id", component: () => <ClientPage me={useViewer()} /> }),
+  ]),
   financeRoute.addChildren([
     financePage("/", () => <FinanceOverviewPage me={useViewer()} />),
     financePage("invoices", () => <DocumentsPage me={useViewer()} kind="invoice" />),
@@ -181,8 +187,9 @@ const routeTree = rootRoute.addChildren([
       ...(typeof s.projectId === "string" ? { projectId: s.projectId } : {}),
     })),
     financePage("invoices/$id", () => <DocumentPage me={useViewer()} />),
-    financePage("clients", () => <ClientsPage me={useViewer()} />),
-    financePage("clients/$id", () => <ClientPage me={useViewer()} />),
+    // Clients moved to their own section; old links and bookmarks still land there.
+    createRoute({ getParentRoute: () => financeRoute, path: "clients", beforeLoad: () => { throw redirect({ to: "/clients", replace: true }); } }),
+    createRoute({ getParentRoute: () => financeRoute, path: "clients/$id", beforeLoad: ({ params }) => { throw redirect({ to: "/clients/$id", params: { id: params.id }, replace: true }); } }),
     financePage("payments", () => <PaymentsPage />),
     financePage("retainers", () => <RetainersPage me={useViewer()} />),
     financePage("settings", () => <FinanceSettingsPage me={useViewer()} />),

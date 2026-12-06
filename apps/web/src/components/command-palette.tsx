@@ -3,8 +3,9 @@ import { Command } from "cmdk";
 import { LogOut, Moon, Sun, SunMoon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { signOut } from "../lib/api.ts";
-import { ADMIN_NAV, HELP_NAV, MAIN_NAV } from "../lib/nav.ts";
+import { ADMIN_NAV, HELP_NAV, MAIN_NAV, visibleNav } from "../lib/nav.ts";
 import { setTheme } from "../lib/theme.ts";
+import { useViewer } from "../lib/viewer.ts";
 
 export function useCommandPalette() {
   const [open, setOpen] = useState(false);
@@ -25,6 +26,7 @@ const item = "flex cursor-default items-center gap-3 rounded-md px-2 py-2 text-s
 
 export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const navigate = useNavigate();
+  const me = useViewer();
   const run = (fn: () => void) => {
     onOpenChange(false);
     fn();
@@ -45,7 +47,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
       <Command.List className="max-h-[50vh] overflow-y-auto p-2">
         <Command.Empty className="px-2 py-6 text-center text-sm text-tertiary">Nothing found.</Command.Empty>
         <Command.Group heading="Go to">
-          {[...MAIN_NAV, ...ADMIN_NAV, HELP_NAV].map((n) => (
+          {[...visibleNav(MAIN_NAV, me), ...ADMIN_NAV, HELP_NAV].map((n) => (
             <Command.Item key={n.to} value={`${n.label} ${n.hint ?? ""}`} className={item} onSelect={() => run(() => navigate({ to: n.to }))}>
               <n.icon className={n.tone} />
               {n.label}

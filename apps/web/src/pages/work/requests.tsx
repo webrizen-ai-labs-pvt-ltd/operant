@@ -272,7 +272,7 @@ export function ServiceRequestPage({ me }: { me: Me }) {
             <h2 className="mb-3 font-semibold">Client</h2>
             <div className="text-sm">
               {data.client ? (
-                <Link to="/finance/clients/$id" params={{ id: data.client.id }} className="font-semibold text-primary hover:underline">
+                <Link to="/clients/$id" params={{ id: data.client.id }} className="font-semibold text-primary hover:underline">
                   {data.client.name}
                 </Link>
               ) : null}

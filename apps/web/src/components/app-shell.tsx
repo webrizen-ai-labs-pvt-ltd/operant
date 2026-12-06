@@ -45,7 +45,7 @@ import { useDetailCrumb } from "../lib/breadcrumbs.ts";
 import { useChannels } from "../lib/collab.ts";
 import { useHome } from "../lib/home.ts";
 import { useRequestsSummary } from "../lib/portal.ts";
-import { HELP_NAV, isChildActive, isItemActive, MAIN_NAV, type NavItem, SETTINGS_NAV } from "../lib/nav.ts";
+import { HELP_NAV, isChildActive, isItemActive, MAIN_NAV, type NavItem, SETTINGS_NAV, visibleNav } from "../lib/nav.ts";
 import { useLiveEvents } from "../lib/realtime.ts";
 import { useTheme } from "../lib/theme.ts";
 import { CommandPalette, useCommandPalette } from "./command-palette.tsx";
@@ -239,7 +239,6 @@ function AccountMenu({ me }: { me: Me }) {
 }
 
 function Sidebar({ me, onNavigate, onSearch }: { me: Me; onNavigate?: () => void; onSearch: () => void }) {
-  const enabled = new Set(me.settings.enabledPillars);
   const { data: home } = useHome();
   const { data: chats } = useChannels();
   const unreadChats = (chats?.channels ?? []).reduce((n, c) => n + c.unread, 0);
@@ -281,7 +280,7 @@ function Sidebar({ me, onNavigate, onSearch }: { me: Me; onNavigate?: () => void
       </div>
 
       <nav className="flex-1 space-y-0.5 overflow-y-auto px-4 py-2" aria-label="Main">
-        {MAIN_NAV.filter((n) => !n.pillar || enabled.has(n.pillar)).map((n) => (
+        {visibleNav(MAIN_NAV, me).map((n) => (
           <SidebarItem key={n.to} item={n} counts={counts} onNavigate={onNavigate} />
         ))}
       </nav>

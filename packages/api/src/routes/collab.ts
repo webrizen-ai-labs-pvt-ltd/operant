@@ -528,7 +528,7 @@ export const collabRoutes = new Hono<AppEnv>()
     } else {
       const [cl] = await db.select({ name: clients.name }).from(clients).where(eq(clients.id, subjectId));
       title = cl!.name;
-      link = `/finance/clients/${subjectId}`;
+      link = `/clients/${subjectId}`;
     }
     const earlier = await db
       .selectDistinct({ userId: members.userId })

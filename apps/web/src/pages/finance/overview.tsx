@@ -386,7 +386,7 @@ export function FinanceOverviewPage({ me }: { me: Me }) {
           icon={<Users />}
           tone="var(--finance)"
           action={
-            <Link to="/finance/clients" className="inline-flex items-center gap-1 text-brand-secondary hover:underline">
+            <Link to="/clients" className="inline-flex items-center gap-1 text-brand-secondary hover:underline">
               Clients <ArrowRight className="size-3.5" />
             </Link>
           }
@@ -395,7 +395,7 @@ export function FinanceOverviewPage({ me }: { me: Me }) {
           <ul className="space-y-1">
             {data?.topClients.map((c) => (
               <li key={c.clientId}>
-                <Link to="/finance/clients/$id" params={{ id: c.clientId }} className="flex items-center gap-3 rounded-lg p-1.5 text-sm hover:bg-secondary">
+                <Link to="/clients/$id" params={{ id: c.clientId }} className="flex items-center gap-3 rounded-lg p-1.5 text-sm hover:bg-secondary">
                   <Avatar name={c.name} className="size-8 rounded-lg text-[11px]" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium">{c.name}</span>

@@ -535,7 +535,7 @@ export const ARTICLES: HelpArticle[] = [
         keywords: "customer client gstin contact",
         body: (
           <P>
-            Add clients in <Go to="/finance/clients">Clients</Go> with their billing address, state and, if they have one, GSTIN (the state is taken from it). A client's page shows their invoices, payments, projects and what they owe.
+            Add clients in <Go to="/clients">Clients</Go> with their billing address, state and, if they have one, GSTIN (the state is taken from it). A client's page shows their invoices, payments, projects and what they owe.
           </P>
         ),
       },

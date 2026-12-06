@@ -1,9 +1,10 @@
-import type { Pillar } from "@operant/core";
+import { can, type PermissionSet, type Pillar } from "@operant/core";
 import {
   Banknote,
   BookOpen,
   Building2,
   FolderKanban,
+  Handshake,
   KeyRound,
   LayoutDashboard,
   Mail,
@@ -33,7 +34,15 @@ export interface NavItem {
   /** CSS colour for the item's icon. */
   color: string;
   hint?: string;
+  /** Only shown to people this returns true for. */
+  allowed?: (perms: PermissionSet) => boolean;
   children?: NavChild[];
+}
+
+/** The main items this person sees: enabled pillars and the permissions they hold. */
+export function visibleNav(items: NavItem[], me: { settings: { enabledPillars: readonly string[] }; org: { permissions: PermissionSet } }) {
+  const enabled = new Set(me.settings.enabledPillars);
+  return items.filter((n) => (!n.pillar || enabled.has(n.pillar)) && (!n.allowed || n.allowed(me.org.permissions)));
 }
 
 const uuid = /^[0-9a-f-]{36}$/;
@@ -74,6 +83,8 @@ export const MAIN_NAV: NavItem[] = [
     ],
   },
   { to: "/collab", label: "Collaboration", icon: MessagesSquare, pillar: "collab", tone: "text-collab", color: "var(--collab)", hint: "Threads, channels, decisions" },
+  // Clients aren't only a finance thing: projects, client requests and the portal hang off them too.
+  { to: "/clients", label: "Clients", icon: Handshake, color: "var(--finance)", hint: "Companies you work for", allowed: (p) => can(p, "client", "read") },
   {
     to: "/finance",
     label: "Finance",
@@ -81,12 +92,11 @@ export const MAIN_NAV: NavItem[] = [
     pillar: "finance",
     tone: "text-finance",
     color: "var(--finance)",
-    hint: "Clients, invoices, payments",
+    hint: "Invoices, quotes, payments",
     children: [
       { to: "/finance", label: "Overview", exact: true },
       { to: "/finance/invoices", label: "Invoices", also: (p) => p.startsWith("/finance/new") },
       { to: "/finance/quotes", label: "Quotes" },
-      { to: "/finance/clients", label: "Clients" },
       { to: "/finance/payments", label: "Payments" },
       { to: "/finance/retainers", label: "Retainers" },
       { to: "/finance/settings", label: "Finance settings" },
