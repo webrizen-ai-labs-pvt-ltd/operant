@@ -223,6 +223,8 @@ function Editor({ me, kind, initial }: { me: Me; kind: DocKind; initial?: DocDet
   const navigate = useNavigate();
   const search = useSearch({ strict: false }) as { clientId?: string; projectId?: string };
   const { data: clients } = useClients();
+  // A quote comes before the work, so it isn't tied to a project; invoices and credit notes are.
+  const hasProject = kind !== "quote";
   const { data: projects } = useProjects("current");
   const { data: settings } = useFinanceSettings();
   const { data: rates } = useTaxRates();
@@ -263,7 +265,8 @@ function Editor({ me, kind, initial }: { me: Me; kind: DocKind; initial?: DocDet
     async (andIssue: boolean) => {
       const body = {
         clientId,
-        projectId: projectId || null,
+        // Quotes leave the project alone, so an older draft that has one keeps it.
+        ...(hasProject ? { projectId: projectId || null } : {}),
         issueDate,
         dueDate: dueDate || null,
         notes: notes || null,
@@ -330,16 +333,18 @@ function Editor({ me, kind, initial }: { me: Me; kind: DocKind; initial?: DocDet
             <DateInput value={dueDate} min={issueDate} onChange={(v) => setDueDate(v)} />
           </Field>
         ) : null}
-        <Field label="Project" className="lg:col-span-2" hint="Optional: links revenue to the work">
-          <Select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
-            <option value="">None</option>
-            {projects?.projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </Select>
-        </Field>
+        {hasProject ? (
+          <Field label="Project" className="lg:col-span-2" hint="Optional: links revenue to the work">
+            <Select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+              <option value="">None</option>
+              {projects?.projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        ) : null}
       </Card>
 
       <Card className="p-5">
