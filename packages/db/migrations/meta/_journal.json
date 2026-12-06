@@ -85,6 +85,13 @@
       "when": 1796097679008,
       "tag": "0011_local_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796512775241,
+      "tag": "0012_bank_accounts",
+      "breakpoints": true
     }
   ]
 }

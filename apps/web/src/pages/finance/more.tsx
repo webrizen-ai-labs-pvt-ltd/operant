@@ -1,12 +1,14 @@
 import { can, INDIAN_STATES, isValidGstin, stateOfGstin, supplyTypeFor } from "@operant/core";
 import { Avatar, Badge, Button, Card, cn, DateInput, Dialog, DialogContent, Em, EmptyState, FeaturedIcon, Field, Input, KpiTile, Select, Textarea, Toggle } from "@operant/ui";
 import { Link } from "@tanstack/react-router";
-import { Check, Copy, CreditCard, Mail, Plus, Repeat, Send, Trash2 } from "lucide-react";
+import { Check, Copy, CreditCard, Landmark, Mail, Plus, Repeat, Send, Star, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "../../components/app-shell.tsx";
 import { api, type Me } from "../../lib/api.ts";
 import {
+  type BankAccount,
+  bankAccountName,
   compactMoney,
   FINANCE_KEYS,
   type Line,
@@ -23,6 +25,152 @@ import {
 import { formatDate, useApiMutation } from "../../lib/people.ts";
 import { FinanceBody } from "./layout.tsx";
 import { emptyLine, LineEditor } from "./line-editor.tsx";
+
+/* ---------------- Bank accounts ---------------- */
+
+const BANK_FIELDS = [
+  ["label", "Label", "e.g. HDFC current"],
+  ["accountName", "Account name", ""],
+  ["accountNumber", "Account number", ""],
+  ["ifsc", "IFSC", ""],
+  ["bankName", "Bank and branch", ""],
+  ["upiId", "UPI ID", ""],
+] as const;
+type BankField = (typeof BANK_FIELDS)[number][0];
+/** An account being edited. `key` keeps React rows stable before the server assigns an id. */
+type BankDraft = Record<BankField, string> & { key: string; id?: string };
+
+const blankBank = (): BankDraft => ({ key: crypto.randomUUID(), label: "", accountName: "", accountNumber: "", ifsc: "", bankName: "", upiId: "" });
+const toDraft = (a: BankAccount): BankDraft => ({
+  key: a.id,
+  id: a.id,
+  label: a.label ?? "",
+  accountName: a.accountName ?? "",
+  accountNumber: a.accountNumber ?? "",
+  ifsc: a.ifsc ?? "",
+  bankName: a.bankName ?? "",
+  upiId: a.upiId ?? "",
+});
+const isBlank = (d: BankDraft) => BANK_FIELDS.every(([k]) => !d[k].trim());
+/** What the API expects: filled-in rows only, blanks as null, ids kept. */
+export const bankPayload = (list: BankDraft[]) =>
+  list.filter((d) => !isBlank(d)).map(({ key: _, id, ...f }) => ({ ...(id ? { id } : {}), ...Object.fromEntries(Object.entries(f).map(([k, v]) => [k, v.trim() || null])) }));
+
+/** A filled-in account that has neither an account number nor a UPI ID can't be saved. */
+const missingId = (d: BankDraft) => !isBlank(d) && !d.accountNumber.trim() && !d.upiId.trim();
+
+function BankAccountsCard({
+  accounts,
+  onChange,
+  canManage,
+  dirty,
+  saving,
+  onSave,
+  onDiscard,
+}: {
+  accounts: BankDraft[];
+  onChange: (next: BankDraft[]) => void;
+  canManage: boolean;
+  /** The list differs from what's saved. */
+  dirty: boolean;
+  saving: boolean;
+  onSave: () => void;
+  onDiscard: () => void;
+}) {
+  const [tried, setTried] = useState(false);
+  const save = () => {
+    setTried(true);
+    if (!accounts.some(missingId)) onSave();
+  };
+  const update = (key: string, k: BankField, v: string) => onChange(accounts.map((a) => (a.key === key ? { ...a, [k]: k === "ifsc" ? v.toUpperCase().replace(/\s/g, "") : v } : a)));
+  const remove = (key: string) => onChange(accounts.filter((a) => a.key !== key));
+  const makeDefault = (key: string) => onChange([...accounts.filter((a) => a.key === key), ...accounts.filter((a) => a.key !== key)]);
+
+  return (
+    <Card className="p-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-bold">Bank accounts</h2>
+          <p className="mt-1 text-sm text-tertiary">Printed on invoices and quotes so clients can pay by transfer or UPI. New documents use the default; you can pick another on each one.</p>
+        </div>
+        {canManage && accounts.length ? (
+          <Button onClick={() => onChange([...accounts, blankBank()])} disabled={accounts.length >= 10}>
+            <Plus /> Add account
+          </Button>
+        ) : null}
+      </div>
+
+      {accounts.length === 0 ? (
+        <div className="mt-4 flex flex-col items-center rounded-xl border border-dashed border-primary px-6 py-8 text-center">
+          <FeaturedIcon icon={Landmark} color="gray" theme="modern" size="md" />
+          <p className="mt-3 text-sm font-semibold text-primary">No bank accounts yet</p>
+          <p className="mt-1 max-w-sm text-sm text-tertiary">Add the accounts you take payments in. Each invoice or quote can show the one you choose.</p>
+          {canManage ? (
+            <Button className="mt-4" variant="primary" onClick={() => onChange([blankBank()])}>
+              <Plus /> Add a bank account
+            </Button>
+          ) : null}
+        </div>
+      ) : (
+        <ol className="mt-5 space-y-3">
+          {accounts.map((a, i) => (
+            <li key={a.key} className={cn("rounded-xl border p-4 transition-colors", i === 0 ? "border-brand/60 bg-brand-primary/5" : "border-secondary")}>
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <Landmark className="size-4 text-fg-quaternary" />
+                <span className="truncate text-sm font-semibold text-primary">{isBlank(a) ? "New account" : bankAccountName(a)}</span>
+                {i === 0 ? (
+                  <Badge tone="brand" pill>
+                    Default
+                  </Badge>
+                ) : null}
+                {canManage ? (
+                  <div className="ml-auto flex gap-1">
+                    {i > 0 ? (
+                      <Button size="sm" variant="ghost" onClick={() => makeDefault(a.key)}>
+                        <Star /> Make default
+                      </Button>
+                    ) : null}
+                    <Button size="sm" variant="ghost" onClick={() => remove(a.key)} aria-label={`Remove ${isBlank(a) ? "this account" : bankAccountName(a)}`}>
+                      <Trash2 /> Remove
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+              {tried && missingId(a) ? <p className="-mt-1 mb-3 text-sm text-error-primary">Add an account number or a UPI ID to save this account.</p> : null}
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {BANK_FIELDS.map(([k, label, placeholder]) => (
+                  <Field key={k} label={label}>
+                    <Input
+                      value={a[k]}
+                      placeholder={placeholder || undefined}
+                      onChange={(e) => update(a.key, k, e.target.value)}
+                      disabled={!canManage}
+                      className={k === "accountNumber" || k === "ifsc" || k === "upiId" ? "font-mono" : ""}
+                    />
+                  </Field>
+                ))}
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+
+      {canManage && (accounts.length || dirty) ? (
+        <div className="mt-5 flex flex-wrap items-center justify-end gap-3 border-t border-secondary pt-4">
+          <span className="mr-auto text-sm text-tertiary">{dirty ? "You have unsaved changes to your bank accounts." : "Bank accounts saved."}</span>
+          {dirty ? (
+            <Button variant="ghost" onClick={() => (setTried(false), onDiscard())} disabled={saving}>
+              Discard
+            </Button>
+          ) : null}
+          <Button variant="primary" onClick={save} disabled={!dirty || saving}>
+            <Check /> {saving ? "Saving…" : "Save bank accounts"}
+          </Button>
+        </div>
+      ) : null}
+    </Card>
+  );
+}
 
 /* ---------------- Payments ---------------- */
 
@@ -352,12 +500,16 @@ export function FinanceSettingsPage({ me }: { me: Me }) {
   const { data: rates } = useTaxRates();
   const { data: items } = useItems();
   const [f, setF] = useState<Record<string, string | boolean>>({});
-  const [bank, setBank] = useState<Record<string, string>>({});
+  const [banks, setBanks] = useState<BankDraft[]>([]);
   const [secret, setSecret] = useState("");
   const [webhookSecret, setWebhookSecret] = useState("");
   const [rate, setRate] = useState({ name: "", rate: "" });
   const [item, setItem] = useState({ name: "", hsnSac: "", unitPrice: "", taxRate: "18", unit: "unit" });
 
+  // Saving bank accounts refetches the settings; only reset the part that changed on the server.
+  const fieldsKey = data ? JSON.stringify(Object.entries(data.settings).filter(([k]) => k !== "bankAccounts" && k !== "bank" && k !== "updatedAt")) : "";
+  const savedBanks = data?.settings.bankAccounts;
+  const banksKey = JSON.stringify(savedBanks ?? []);
   useEffect(() => {
     if (!data) return;
     const s = data.settings;
@@ -378,8 +530,14 @@ export function FinanceSettingsPage({ me }: { me: Me }) {
       roundOff: s.roundOff,
       razorpayKeyId: s.razorpayKeyId ?? "",
     });
-    setBank({ accountName: s.bank.accountName ?? "", accountNumber: s.bank.accountNumber ?? "", ifsc: s.bank.ifsc ?? "", bankName: s.bank.bankName ?? "", upiId: s.bank.upiId ?? "" });
-  }, [data]);
+  }, [fieldsKey]);
+  const resetBanks = () => setBanks((savedBanks ?? []).map(toDraft));
+  useEffect(resetBanks, [banksKey]);
+  const banksDirty = JSON.stringify(bankPayload(banks)) !== JSON.stringify(bankPayload((savedBanks ?? []).map(toDraft)));
+  const saveBanks = useApiMutation(() => api("finance/settings", { method: "PATCH", body: JSON.stringify({ bankAccounts: bankPayload(banks) }) }), {
+    invalidate: FINANCE_KEYS,
+    success: "Bank accounts saved",
+  });
 
   const str = (k: string) => String(f[k] ?? "");
   const set = (k: string, v: string | boolean) => setF((x) => ({ ...x, [k]: v }));
@@ -404,7 +562,7 @@ export function FinanceSettingsPage({ me }: { me: Me }) {
           terms: str("terms") || null,
           notes: str("notes") || null,
           roundOff: Boolean(f.roundOff),
-          bank: Object.fromEntries(Object.entries(bank).map(([k, v]) => [k, v || null])),
+          bankAccounts: bankPayload(banks),
           razorpayKeyId: str("razorpayKeyId") || null,
           ...(secret ? { razorpayKeySecret: secret } : {}),
           ...(webhookSecret ? { razorpayWebhookSecret: webhookSecret } : {}),
@@ -503,25 +661,15 @@ export function FinanceSettingsPage({ me }: { me: Me }) {
         </div>
       </Card>
 
-      <Card className="p-6">
-        <h2 className="text-lg font-bold">Bank details</h2>
-        <p className="mt-1 text-sm text-tertiary">Printed on invoices so clients can pay by transfer or UPI.</p>
-        <div className="mt-4 grid gap-4 sm:grid-cols-2">
-          {(
-            [
-              ["accountName", "Account name"],
-              ["accountNumber", "Account number"],
-              ["ifsc", "IFSC"],
-              ["bankName", "Bank and branch"],
-              ["upiId", "UPI ID"],
-            ] as const
-          ).map(([k, label]) => (
-            <Field key={k} label={label}>
-              <Input value={bank[k] ?? ""} onChange={(e) => setBank((b) => ({ ...b, [k]: k === "ifsc" ? e.target.value.toUpperCase() : e.target.value }))} disabled={!canManage} className={k === "accountNumber" || k === "ifsc" ? "font-mono" : ""} />
-            </Field>
-          ))}
-        </div>
-      </Card>
+      <BankAccountsCard
+        accounts={banks}
+        onChange={setBanks}
+        canManage={canManage}
+        dirty={banksDirty}
+        saving={saveBanks.isPending}
+        onSave={() => saveBanks.mutate(undefined)}
+        onDiscard={resetBanks}
+      />
 
       <Card className="p-6">
         <div className="flex items-center gap-2">

@@ -191,6 +191,7 @@ export async function billInstallment(deps: ApiDeps, inst: Installment, today: s
         supplyType: orig!.supplyType,
         notes: `Interest on instalment ${inst.seq} of ${plan!.count} for invoice ${orig!.number}, at ${plan!.annualRate}% a year on the reducing balance.`,
         terms: settings.terms,
+        bankAccountId: orig!.bankAccountId,
         createdBy: plan!.createdBy,
       })
       .returning();

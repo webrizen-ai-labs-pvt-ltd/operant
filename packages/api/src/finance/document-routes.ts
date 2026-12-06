@@ -26,6 +26,7 @@ import { likePattern, validate } from "../validate.ts";
 import { MAIL_REASON } from "./email.ts";
 import { assertNotOnPlan, effectiveDueDate, installmentForInterestInvoice, planPrincipalByDueDate, planView, voidInstallmentPayment } from "./installments.ts";
 import {
+  bankFor,
   createPaymentLink,
   emailClient,
   generateDueRecurring,
@@ -35,6 +36,7 @@ import {
   loadSettings,
   placeOfSupplyFor,
   refreshPaid,
+  type Settings,
   writeLines,
 } from "./service.ts";
 
@@ -69,8 +71,16 @@ const docInput = z.object({
     .optional(),
   notes: z.string().trim().max(4000).nullish(),
   terms: z.string().trim().max(4000).nullish(),
+  /** One of the ids in Finance settings → bank accounts; blank uses the default. */
+  bankAccountId: z.string().trim().max(64).nullish(),
   lines: z.array(lineInput).max(200),
 });
+
+/** The bank account a document should name: the one asked for (it must exist), else the default. */
+function pickBank(settings: Settings, requested: string | null | undefined) {
+  if (requested && !settings.bankAccounts.some((a) => a.id === requested)) throw new HTTPException(422, { message: "That bank account isn't in Finance settings" });
+  return bankFor(settings, requested)?.id ?? null;
+}
 
 async function loadDoc(c: Context<AppEnv>, id: string) {
   const { db } = c.get("deps");
@@ -181,7 +191,7 @@ export const financeDocumentRoutes = new Hono<AppEnv>()
       related,
       client,
       project: project ?? null,
-      seller: { ...seller, name: org!.name, razorpayConnected: Boolean(settings.razorpayKeyId && razorpayKeySecretEnc) },
+      seller: { ...seller, bank: bankFor(settings, inv.bankAccountId) ?? {}, name: org!.name, razorpayConnected: Boolean(settings.razorpayKeyId && razorpayKeySecretEnc) },
       publicUrl: inv.status !== "draft" ? `/i/${await linkToken(c.get("deps"), inv.id)}` : null,
     });
   })
@@ -209,6 +219,7 @@ export const financeDocumentRoutes = new Hono<AppEnv>()
         ...pos,
         notes: input.notes ?? settings.notes,
         terms: input.terms ?? settings.terms,
+        bankAccountId: input.kind === "credit_note" ? null : pickBank(settings, input.bankAccountId),
         createdBy: c.get("viewer")!.userId,
       })
       .returning({ id: invoices.id });
@@ -226,11 +237,14 @@ export const financeDocumentRoutes = new Hono<AppEnv>()
 
     if (inv.status !== "draft") {
       // Issued documents are legal records: only the due date and notes can change. Use a credit note for the rest.
-      const allowed = new Set(["dueDate", "notes", "terms"]);
+      // The bank account isn't part of the tax record, so it can change too.
+      const allowed = new Set(["dueDate", "notes", "terms", "bankAccountId"]);
       if (Object.keys(input).some((k) => !allowed.has(k))) {
         throw new HTTPException(409, { message: "This has been issued. Only the due date and notes can change; use a credit note to adjust amounts." });
       }
-      await db.update(invoices).set(input).where(eq(invoices.id, inv.id));
+      const set = { ...input };
+      if (input.bankAccountId !== undefined) set.bankAccountId = pickBank(await loadSettings(db, org.id), input.bankAccountId);
+      await db.update(invoices).set(set).where(eq(invoices.id, inv.id));
       await audit(c, `${inv.kind}.updated`, { type: inv.kind, id: inv.id }, { fields: Object.keys(input) });
       return c.json({ ok: true });
     }
@@ -240,6 +254,7 @@ export const financeDocumentRoutes = new Hono<AppEnv>()
     await assertProjectRef(db, org.id, input.projectId);
     const pos = placeOfSupplyFor(settings, client);
     const { lines, ...fields } = input;
+    if (fields.bankAccountId !== undefined) fields.bankAccountId = pickBank(settings, fields.bankAccountId);
     await db
       .update(invoices)
       .set({ ...fields, ...pos, currency: input.currency ?? (input.clientId ? client.currency : inv.currency) })
@@ -381,6 +396,7 @@ export const financeDocumentRoutes = new Hono<AppEnv>()
           supplyType: src.supplyType,
           notes: src.notes,
           terms: src.terms,
+          bankAccountId: kind === "credit_note" ? null : src.bankAccountId,
           createdBy: c.get("viewer")!.userId,
         })
         .returning({ id: invoices.id });

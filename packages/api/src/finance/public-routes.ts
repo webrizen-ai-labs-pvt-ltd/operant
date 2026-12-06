@@ -7,7 +7,7 @@ import { z } from "zod";
 import type { AppEnv } from "../context.ts";
 import { hmacSha256Hex, safeEqual, sha256Hex } from "../secrets.ts";
 import { activePlan, installmentPaymentLink, payInstallment, planView } from "./installments.ts";
-import { createPaymentLink, loadSettings, refreshPaid } from "./service.ts";
+import { bankFor, createPaymentLink, loadSettings, refreshPaid } from "./service.ts";
 
 async function orgToday(db: AppEnv["Variables"]["deps"]["db"], orgId: string) {
   const [s] = await db.select({ tz: orgSettings.timezone }).from(orgSettings).where(eq(orgSettings.orgId, orgId));
@@ -79,7 +79,7 @@ export const financePublicRoutes = new Hono<AppEnv>()
         address: settings.address,
         email: settings.email,
         phone: settings.phone,
-        bank: settings.bank,
+        bank: bankFor(settings, inv.bankAccountId) ?? {},
       },
       installments: schedule
         ? {

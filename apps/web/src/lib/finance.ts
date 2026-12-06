@@ -51,6 +51,7 @@ export interface Doc extends Omit<DocRow, "clientName"> {
   igst: number;
   roundOff: number;
   notes: string | null;
+  bankAccountId: string | null;
   terms: string | null;
   paymentLinkUrl: string | null;
   paidAt: string | null;
@@ -64,6 +65,19 @@ export interface BankDetails {
   ifsc?: string | null;
   bankName?: string | null;
   upiId?: string | null;
+}
+
+/** One of the organization's bank accounts; the first in the list is the default. */
+export interface BankAccount extends BankDetails {
+  id: string;
+  label?: string | null;
+}
+
+/** How an account is named in pickers: its label, else bank and last digits, else the UPI ID. */
+export function bankAccountName(a: BankAccount | BankDetails & { label?: string | null }) {
+  if (a.label) return a.label;
+  const digits = a.accountNumber ? `•••• ${a.accountNumber.slice(-4)}` : "";
+  return [a.bankName, digits].filter(Boolean).join(" ") || a.upiId || "Bank account";
 }
 
 export interface Seller {
@@ -139,6 +153,7 @@ export interface InstallmentSchedule {
 }
 
 export interface FinanceSettings extends Omit<Seller, "name"> {
+  bankAccounts: BankAccount[];
   invoicePrefix: string;
   quotePrefix: string;
   creditNotePrefix: string;

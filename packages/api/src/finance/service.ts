@@ -28,6 +28,12 @@ import { mailDate, type MailResult, renderEmail } from "./email.ts";
 import { runInstallmentJobs } from "./installments.ts";
 
 export type Settings = typeof financeSettings.$inferSelect;
+
+/** The bank account printed on a document: the one it names, else the organization's default (the first). */
+export function bankFor(settings: Settings, bankAccountId: string | null | undefined) {
+  const list = settings.bankAccounts ?? [];
+  return list.find((a) => a.id === bankAccountId) ?? list[0] ?? null;
+}
 export type Invoice = typeof invoices.$inferSelect;
 export type LineIn = RecurringLine;
 
@@ -261,6 +267,7 @@ async function issueRetainerPeriod(deps: ApiDeps, orgId: string, r: typeof recur
       ...pos,
       notes: r.notes,
       terms: settings.terms,
+      bankAccountId: bankFor(settings, null)?.id ?? null,
       recurringId: r.id,
       createdBy: "system",
     })

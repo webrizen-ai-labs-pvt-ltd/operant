@@ -1,13 +1,14 @@
 import { can, supplyTypeFor } from "@operant/core";
 import { Avatar, Button, Card, cn, DateInput, Dialog, DialogContent, EmptyState, Field, Input, Segmented, Select, Skeleton, Textarea } from "@operant/ui";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { ArrowLeft, Ban, Banknote, BellRing, Copy, ExternalLink, FilePlus2, FileText, Link2, Printer, ReceiptIndianRupee, Search, Send, Split, Trash2 } from "lucide-react";
+import { ArrowLeft, Ban, Banknote, Landmark, BellRing, Copy, ExternalLink, FilePlus2, FileText, Link2, Printer, ReceiptIndianRupee, Search, Send, Split, Trash2 } from "lucide-react";
 import { useDeferredValue, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "../../components/app-shell.tsx";
 import { Thread } from "../../components/collab/thread.tsx";
 import { api, type Me } from "../../lib/api.ts";
 import {
+  bankAccountName,
   type DocDetail,
   type DocKind,
   displayStatus,
@@ -233,6 +234,7 @@ function Editor({ me, kind, initial }: { me: Me; kind: DocKind; initial?: DocDet
   const [lines, setLines] = useState<Line[]>(initial?.lines.map((l) => ({ ...l, quantity: Number(l.quantity), discountPct: Number(l.discountPct), taxRate: Number(l.taxRate) })) ?? [emptyLine(defaultRate)]);
   const [notes, setNotes] = useState(initial?.document.notes ?? "");
   const [terms, setTerms] = useState(initial?.document.terms ?? "");
+  const [bankAccountId, setBankAccountId] = useState(initial?.document.bankAccountId ?? "");
   const [addingClient, setAddingClient] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -243,6 +245,12 @@ function Editor({ me, kind, initial }: { me: Me; kind: DocKind; initial?: DocDet
       setTerms((t) => t || settings.settings.terms || "");
     }
   }, [initial, settings]);
+  // Start on the default account (the first), and fall back to it if the chosen one was removed.
+  const accounts = settings?.settings.bankAccounts ?? [];
+  useEffect(() => {
+    if (accounts.length && !accounts.some((a) => a.id === bankAccountId)) setBankAccountId(accounts[0]!.id);
+  }, [accounts, bankAccountId]);
+  const account = accounts.find((a) => a.id === bankAccountId);
   useEffect(() => {
     if (!initial) setLines((l) => (l.length === 1 && !l[0]!.description ? [emptyLine(defaultRate)] : l));
   }, [defaultRate, initial]);
@@ -260,6 +268,7 @@ function Editor({ me, kind, initial }: { me: Me; kind: DocKind; initial?: DocDet
         dueDate: dueDate || null,
         notes: notes || null,
         terms: terms || null,
+        ...(kind !== "credit_note" && bankAccountId ? { bankAccountId } : {}),
         lines: lines.filter((l) => l.description.trim()).map((l) => ({ ...l, id: undefined, amount: undefined, taxAmount: undefined, hsnSac: l.hsnSac || null })),
       };
       let id = initial?.document.id;
@@ -338,6 +347,44 @@ function Editor({ me, kind, initial }: { me: Me; kind: DocKind; initial?: DocDet
       </Card>
 
       <Card className="grid gap-4 p-5 sm:grid-cols-2">
+        {kind !== "credit_note" ? (
+          <Field
+            label={`Bank account on this ${KIND_LABEL[kind].one.toLowerCase()}`}
+            className="sm:col-span-2"
+            hint={
+              accounts.length ? undefined : (
+                <>
+                  No bank accounts yet.{" "}
+                  <Link to="/finance/settings" className="font-medium text-brand-secondary hover:underline">
+                    Add one in Finance settings
+                  </Link>{" "}
+                  to print it here.
+                </>
+              )
+            }
+          >
+            {accounts.length ? (
+              <div className="grid gap-3 lg:grid-cols-[minmax(0,320px)_1fr] lg:items-center">
+                <Select value={bankAccountId} onChange={(e) => setBankAccountId(e.target.value)} aria-label="Bank account">
+                  {accounts.map((a, i) => (
+                    <option key={a.id} value={a.id}>
+                      {bankAccountName(a)}
+                      {i === 0 ? " (default)" : ""}
+                    </option>
+                  ))}
+                </Select>
+                {account ? (
+                  <div className="flex min-w-0 items-center gap-2 rounded-lg bg-secondary px-3 py-2 text-xs text-tertiary">
+                    <Landmark className="size-4 shrink-0 text-fg-quaternary" />
+                    <span className="truncate">
+                      {[account.accountName, account.accountNumber && `A/c ${account.accountNumber}`, account.ifsc && `IFSC ${account.ifsc}`, account.upiId && `UPI ${account.upiId}`].filter(Boolean).join(" · ")}
+                    </span>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </Field>
+        ) : null}
         <Field label="Notes" hint="Shown on the document, e.g. a thank-you or PO number">
           <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={4000} />
         </Field>

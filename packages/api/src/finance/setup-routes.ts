@@ -1,4 +1,4 @@
-import { INDIAN_STATES, isValidGstin, stateOfGstin } from "@operant/core";
+import { INDIAN_STATES, isValidGstin, stateOfGstin, uuidv7 } from "@operant/core";
 import { clientContacts, clients, financeSettings, invoices, items, taxRates } from "@operant/db";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { Hono } from "hono";
@@ -66,19 +66,36 @@ const settingsInput = z
     defaultDueDays: z.number().int().min(0).max(365),
     terms: text(4000),
     notes: text(2000),
-    bank: z.object({
-      accountName: text(120),
-      accountNumber: text(34),
-      ifsc: z
-        .string()
-        .trim()
-        .toUpperCase()
-        .regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, "That IFSC isn't valid")
-        .nullish()
-        .or(z.literal("").transform(() => null)),
-      bankName: text(120),
-      upiId: text(100),
-    }),
+    bankAccounts: z
+      .array(
+        z
+          .object({
+            /** Keep an existing account's id so documents that use it still find it. */
+            id: z.string().trim().min(1).max(64).optional(),
+            label: text(60),
+            accountName: text(120),
+            accountNumber: text(34),
+            ifsc: z
+              .string()
+              .trim()
+              .toUpperCase()
+              .regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, "That IFSC isn't valid")
+              .nullish()
+              .or(z.literal("").transform(() => null)),
+            bankName: text(120),
+            upiId: text(100),
+          })
+          .refine((a) => a.accountNumber || a.upiId, "Add an account number or a UPI ID to each bank account"),
+      )
+      .max(10, "Up to 10 bank accounts")
+      .transform((list) => {
+        const seen = new Set<string>();
+        return list.map((a) => {
+          const id = a.id && !seen.has(a.id) ? a.id : uuidv7();
+          seen.add(id);
+          return { ...a, id };
+        });
+      }),
     roundOff: z.boolean(),
     razorpayKeyId: text(64),
     /** Write-only: send to set, null to clear, omit to keep. */

@@ -353,3 +353,40 @@ describe("instalments", () => {
     expect((await t.call("ace", `/finance/documents/${inv}/payments`, { amount: 100, method: "upi", paidOn: today })).status).toBe(201);
   });
 });
+
+describe("bank accounts", () => {
+  type Bank = { id: string; label: string | null; accountNumber: string | null; upiId: string | null };
+  const accounts = async () => (await t.call<{ settings: { bankAccounts: Bank[] } }>("fia", "/finance/settings")).json.settings.bankAccounts;
+  const bankOn = async (id: string) => (await t.call<{ seller: { bank: Partial<Bank> }; document: { bankAccountId: string | null } }>("fia", `/finance/documents/${id}`)).json;
+
+  it("keeps several accounts, the first as the default, and prints the one each document picks", async () => {
+    expect((await t.call("fia", "/finance/settings", { bankAccounts: [{ label: "Empty" }] }, "PATCH")).status).toBe(400);
+    expect((await t.call("fia", "/finance/settings", { bankAccounts: [{ accountNumber: "1", ifsc: "nope" }] }, "PATCH")).status).toBe(400);
+    const save = { bankAccounts: [{ label: "HDFC current", accountNumber: "50100012345678", ifsc: "hdfc0001234" }, { label: "ICICI savings", accountNumber: "000401234567", upiId: "acme@icici" }] };
+    expect((await t.call("fia", "/finance/settings", save, "PATCH")).status).toBe(200);
+    const [hdfc, icici] = await accounts();
+    expect(hdfc).toMatchObject({ label: "HDFC current", ifsc: "HDFC0001234" });
+    expect(icici!.id).not.toBe(hdfc!.id);
+
+    // No choice: the default is stored, so changing the default later doesn't move it.
+    const plain = await create(client.mumbai!, [line(100)]);
+    expect((await bankOn(plain)).document.bankAccountId).toBe(hdfc!.id);
+    // A quote can name another account; an unknown one is refused.
+    const { json } = await t.call<{ document: { id: string } }>("fia", "/finance/documents", { kind: "quote", clientId: client.mumbai, issueDate: "2026-10-01", bankAccountId: icici!.id, lines: [line(100)] });
+    expect((await bankOn(json.document.id)).seller.bank).toMatchObject({ label: "ICICI savings", upiId: "acme@icici" });
+    expect((await t.call("fia", "/finance/documents", { clientId: client.mumbai, issueDate: "2026-10-01", bankAccountId: "missing", lines: [line(100)] })).status).toBe(422);
+
+    // Issued documents can still switch account; the client's link shows it.
+    await t.call("fia", `/finance/documents/${plain}/issue`, { email: false });
+    expect((await t.call("fia", `/finance/documents/${plain}`, { bankAccountId: icici!.id }, "PATCH")).status).toBe(200);
+    const issued = (await t.call<DocDetail>("fia", `/finance/documents/${plain}`)).json;
+    const pub = await t.call<{ seller: { bank: Partial<Bank> } }>(null, `/public/invoices/${issued.publicUrl!.slice(3)}`);
+    expect(pub.json.seller.bank).toMatchObject({ accountNumber: "000401234567" });
+
+    // Reordering keeps ids; a removed account falls back to the default.
+    expect((await t.call("fia", "/finance/settings", { bankAccounts: [icici, hdfc] }, "PATCH")).status).toBe(200);
+    expect((await accounts()).map((a) => a.id)).toEqual([icici!.id, hdfc!.id]);
+    expect((await t.call("fia", "/finance/settings", { bankAccounts: [hdfc] }, "PATCH")).status).toBe(200);
+    expect((await bankOn(plain)).seller.bank).toMatchObject({ label: "HDFC current" });
+  });
+});

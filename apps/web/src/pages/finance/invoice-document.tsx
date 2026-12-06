@@ -210,9 +210,9 @@ export function InvoiceDocument({ doc, lines, seller, client, className }: { doc
         </dl>
       </section>
 
-      {doc.kind === "invoice" && (bank.accountNumber || bank.upiId) ? (
+      {doc.kind !== "credit_note" && (bank.accountNumber || bank.upiId) ? (
         <section className="mt-6 rounded-lg bg-[#f5f1ea] p-4">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#8a8178]">Pay by bank transfer</div>
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#8a8178]">{doc.kind === "quote" ? "Bank details for payment" : "Pay by bank transfer"}</div>
           <div className="mt-1 grid gap-x-6 sm:grid-cols-2">
             {bank.accountName ? <div>Account name: <b>{bank.accountName}</b></div> : null}
             {bank.accountNumber ? <div>Account no.: <b className="font-mono">{bank.accountNumber}</b></div> : null}

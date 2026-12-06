@@ -22,11 +22,18 @@ const updatedAt = () =>
 const money = (name: string) => bigint(name, { mode: "number" }).notNull().default(0);
 
 export interface BankDetails {
-  accountName?: string;
-  accountNumber?: string;
-  ifsc?: string;
-  bankName?: string;
-  upiId?: string;
+  accountName?: string | null;
+  accountNumber?: string | null;
+  ifsc?: string | null;
+  bankName?: string | null;
+  upiId?: string | null;
+}
+
+/** One of the organization's bank accounts. The first in the list is the default. */
+export interface BankAccount extends BankDetails {
+  id: string;
+  /** A short name to pick it by, e.g. "HDFC current". */
+  label?: string | null;
 }
 
 export const financeSettings = pgTable("finance_settings", {
@@ -47,7 +54,10 @@ export const financeSettings = pgTable("finance_settings", {
   defaultDueDays: integer("default_due_days").notNull().default(15),
   terms: text("terms"),
   notes: text("notes"),
+  /** Legacy single account, copied into bankAccounts by migration 0012. No longer read. */
   bank: jsonb("bank").$type<BankDetails>().notNull().default({}),
+  /** Accounts printed on invoices and quotes; the first is the default. */
+  bankAccounts: jsonb("bank_accounts").$type<BankAccount[]>().notNull().default([]),
   roundOff: boolean("round_off").notNull().default(true),
   /** Razorpay keys; secrets are encrypted at rest and never returned to browsers. */
   razorpayKeyId: text("razorpay_key_id"),
@@ -164,6 +174,8 @@ export const invoices = pgTable(
     amountPaid: money("amount_paid"),
     notes: text("notes"),
     terms: text("terms"),
+    /** Which of the seller's bank accounts is printed (an id from finance_settings.bank_accounts). */
+    bankAccountId: text("bank_account_id"),
     /** SHA-256 of the client-facing link token. */
     publicTokenHash: text("public_token_hash"),
     paymentLinkId: text("payment_link_id"),
