@@ -54,6 +54,8 @@
         "DATABASE_URL": "",
         "PORT": "8788",
         "PGLITE_DIR": ".data/pglite-verify",
+        "SMTP_HOST": "",
+        "RESEND_API_KEY": "",
         "APP_URL": "http://127.0.0.1:5174"
       }
     },

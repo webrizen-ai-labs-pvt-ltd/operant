@@ -52,7 +52,7 @@ async function assertEmployees(db: DbT, orgId: string, ids: (string | null | und
 }
 
 /** A free project key: the suggested one, or with a number appended. */
-async function freeKey(db: DbT, orgId: string, base: string) {
+export async function freeKey(db: DbT, orgId: string, base: string) {
   const taken = new Set(
     (await db.select({ key: projects.key }).from(projects).where(and(eq(projects.orgId, orgId), sql`${projects.key} like ${`${base}%`}`))).map(
       (r) => r.key,
@@ -79,6 +79,89 @@ const projectInput = z.object({
   dueDate: isoDate.nullish(),
   memberIds: z.array(z.uuid()).max(500).optional(),
 });
+
+/** Values for a new project (validated by the caller). */
+export type NewProject = Omit<z.infer<typeof projectInput>, "memberIds" | "key">;
+
+/**
+ * Inserts a project with its members and stages (copied from a template, with its milestones and tasks,
+ * or the default stages). Used by the projects API and when an accepted quote starts a project.
+ */
+export async function insertProject(
+  db: DbT,
+  orgId: string,
+  values: NewProject,
+  opts: { key: string; createdBy: string; memberIds?: string[]; template?: { id: string } | null },
+) {
+  const { key, createdBy, memberIds = [], template = null } = opts;
+  return db.transaction(async (tx) => {
+    const [p] = await tx
+      .insert(projects)
+      .values({ ...values, key, orgId: orgId, createdBy: createdBy })
+      .returning({ id: projects.id });
+    const pid = p!.id;
+    const members = [...new Set([...memberIds, ...(values.leadEmployeeId ? [values.leadEmployeeId] : [])])];
+    if (members.length) await tx.insert(projectMembers).values(members.map((employeeId) => ({ projectId: pid, employeeId, orgId: orgId })));
+
+    if (!template) {
+      await tx.insert(workflowStages).values(DEFAULT_STAGES.map((s, position) => ({ ...s, position, orgId: orgId, projectId: pid })));
+      return pid;
+    }
+
+    // Copy stages, milestones (dates shifted to the new start) and top-level tasks from the template.
+    const srcStages = await tx.select().from(workflowStages).where(eq(workflowStages.projectId, template.id)).orderBy(asc(workflowStages.position));
+    const stageMap = new Map<string, string>();
+    for (const s of srcStages) {
+      const [ns] = await tx
+        .insert(workflowStages)
+        .values({ orgId: orgId, projectId: pid, name: s.name, category: s.category, color: s.color, position: s.position })
+        .returning({ id: workflowStages.id });
+      stageMap.set(s.id, ns!.id);
+    }
+    const [src] = await tx.select({ startDate: projects.startDate }).from(projects).where(eq(projects.id, template.id));
+    const shift = (d: string | null) => {
+      if (!d || !src?.startDate || !values.startDate) return null;
+      const days = Math.round((Date.parse(d) - Date.parse(src.startDate)) / 86_400_000);
+      return addDays(values.startDate, days);
+    };
+    const msMap = new Map<string, string>();
+    for (const m of await tx.select().from(milestones).where(eq(milestones.projectId, template.id))) {
+      const [nm] = await tx
+        .insert(milestones)
+        .values({ orgId: orgId, projectId: pid, name: m.name, description: m.description, dueDate: shift(m.dueDate), position: m.position })
+        .returning({ id: milestones.id });
+      msMap.set(m.id, nm!.id);
+    }
+    const firstStage = srcStages[0] ? stageMap.get(srcStages[0].id)! : null;
+    const srcTasks = await tx
+      .select()
+      .from(tasks)
+      .where(and(eq(tasks.projectId, template.id), sql`${tasks.parentId} is null`))
+      .orderBy(asc(tasks.number));
+    let n = 0;
+    for (const t of srcTasks) {
+      n++;
+      await tx.insert(tasks).values({
+        orgId: orgId,
+        projectId: pid,
+        number: n,
+        // Copies start fresh: everything goes back to the first stage.
+        stageId: firstStage,
+        status: srcStages[0]?.category ?? "todo",
+        milestoneId: t.milestoneId ? (msMap.get(t.milestoneId) ?? null) : null,
+        title: t.title,
+        description: t.description,
+        priority: t.priority,
+        estimateHours: t.estimateHours,
+        dueDate: shift(t.dueDate),
+        position: n * 1024,
+        createdBy: createdBy,
+      });
+    }
+    if (n) await tx.execute(sql`insert into sequences (org_id, key, next_value) values (${orgId}, ${`task:${pid}`}, ${n + 1})`);
+    return pid;
+  });
+}
 
 /** Progress columns shared by the project list and goal roll-ups. */
 const progressColumns = {
@@ -301,73 +384,7 @@ export const projectRoutes = new Hono<AppEnv>()
       const key = input.key ?? (await freeKey(db, org.id, projectKeyFrom(input.name)));
 
       try {
-        const projectId = await db.transaction(async (tx) => {
-          const [p] = await tx
-            .insert(projects)
-            .values({ ...input, key, orgId: org.id, createdBy: c.get("viewer")!.userId })
-            .returning({ id: projects.id });
-          const pid = p!.id;
-          const members = [...new Set([...memberIds, ...(input.leadEmployeeId ? [input.leadEmployeeId] : [])])];
-          if (members.length) await tx.insert(projectMembers).values(members.map((employeeId) => ({ projectId: pid, employeeId, orgId: org.id })));
-
-          if (!template) {
-            await tx.insert(workflowStages).values(DEFAULT_STAGES.map((s, position) => ({ ...s, position, orgId: org.id, projectId: pid })));
-            return pid;
-          }
-
-          // Copy stages, milestones (dates shifted to the new start) and top-level tasks from the template.
-          const srcStages = await tx.select().from(workflowStages).where(eq(workflowStages.projectId, template.id)).orderBy(asc(workflowStages.position));
-          const stageMap = new Map<string, string>();
-          for (const s of srcStages) {
-            const [ns] = await tx
-              .insert(workflowStages)
-              .values({ orgId: org.id, projectId: pid, name: s.name, category: s.category, color: s.color, position: s.position })
-              .returning({ id: workflowStages.id });
-            stageMap.set(s.id, ns!.id);
-          }
-          const [src] = await tx.select({ startDate: projects.startDate }).from(projects).where(eq(projects.id, template.id));
-          const shift = (d: string | null) => {
-            if (!d || !src?.startDate || !input.startDate) return null;
-            const days = Math.round((Date.parse(d) - Date.parse(src.startDate)) / 86_400_000);
-            return addDays(input.startDate, days);
-          };
-          const msMap = new Map<string, string>();
-          for (const m of await tx.select().from(milestones).where(eq(milestones.projectId, template.id))) {
-            const [nm] = await tx
-              .insert(milestones)
-              .values({ orgId: org.id, projectId: pid, name: m.name, description: m.description, dueDate: shift(m.dueDate), position: m.position })
-              .returning({ id: milestones.id });
-            msMap.set(m.id, nm!.id);
-          }
-          const firstStage = srcStages[0] ? stageMap.get(srcStages[0].id)! : null;
-          const srcTasks = await tx
-            .select()
-            .from(tasks)
-            .where(and(eq(tasks.projectId, template.id), sql`${tasks.parentId} is null`))
-            .orderBy(asc(tasks.number));
-          let n = 0;
-          for (const t of srcTasks) {
-            n++;
-            await tx.insert(tasks).values({
-              orgId: org.id,
-              projectId: pid,
-              number: n,
-              // Copies start fresh: everything goes back to the first stage.
-              stageId: firstStage,
-              status: srcStages[0]?.category ?? "todo",
-              milestoneId: t.milestoneId ? (msMap.get(t.milestoneId) ?? null) : null,
-              title: t.title,
-              description: t.description,
-              priority: t.priority,
-              estimateHours: t.estimateHours,
-              dueDate: shift(t.dueDate),
-              position: n * 1024,
-              createdBy: c.get("viewer")!.userId,
-            });
-          }
-          if (n) await tx.execute(sql`insert into sequences (org_id, key, next_value) values (${org.id}, ${`task:${pid}`}, ${n + 1})`);
-          return pid;
-        });
+        const projectId = await insertProject(db, org.id, input, { key, createdBy: c.get("viewer")!.userId, memberIds, template });
         await audit(c, "project.created", { type: "project", id: projectId }, { name: input.name, key, template: template?.name });
         return c.json({ project: { id: projectId, key } }, 201);
       } catch (err) {

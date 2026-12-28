@@ -60,6 +60,12 @@ export const orgSettings = pgTable("org_settings", {
   portalListed: boolean("portal_listed").notNull().default(false),
   /** One line about the organization for the directory and its portal home. */
   portalTagline: text("portal_tagline"),
+  /**
+   * Who leads the project started when a client accepts a quotation (Settings → Roles & access):
+   * employee ids in priority order. The one with the fewest open tasks gets it; ties go to the
+   * higher place. Empty means nobody is assigned.
+   */
+  projectLeadIds: jsonb("project_lead_ids").$type<string[]>().notNull().default([]),
   updatedAt: updatedAt(),
 }).enableRLS();
 
@@ -79,6 +85,8 @@ export const members = pgTable(
     roles: text("roles").array().notNull().default(sql`'{}'::text[]`),
     /** Their Operant role; null means the organization's default role. Ignored for owners and admins. */
     roleId: uuid("role_id").references(() => roles.id, { onDelete: "set null" }),
+    /** Any further roles they hold: what they can do is everything their roles allow, added together. */
+    extraRoleIds: uuid("extra_role_ids").array().notNull().default(sql`'{}'::uuid[]`),
     /** removed: gone from the organization. blocked: still in it, but turned off in Operant (offboarding). */
     status: text("status", { enum: ["active", "removed", "blocked"] }).notNull().default("active"),
     /**
@@ -258,6 +266,25 @@ export const invitations = pgTable(
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("invitations_token_key").on(t.tokenHash), index("invitations_org_idx").on(t.orgId, sql`lower(${t.email})`)],
+).enableRLS();
+
+/**
+ * Roles ticked (Settings → Roles & access) for an email that hasn't joined yet. They apply when that
+ * person first signs in, ahead of the role on their invitation, and the row is then deleted.
+ */
+export const pendingRoles = pgTable(
+  "pending_roles",
+  {
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id, { onDelete: "cascade" }),
+    /** Lower case. */
+    email: text("email").notNull(),
+    /** Empty means the default role. */
+    roleIds: uuid("role_ids").array().notNull().default(sql`'{}'::uuid[]`),
+    updatedAt: updatedAt(),
+  },
+  (t) => [primaryKey({ columns: [t.orgId, t.email] })],
 ).enableRLS();
 
 /** Each organization's own roles: a name and what it can do. Owners and admins don't need one. */

@@ -20,16 +20,18 @@ import {
   Textarea,
 } from "@operant/ui";
 import { useQuery } from "@tanstack/react-query";
-import { Copy, KeyRound, MailPlus, MoreHorizontal, Plus, RotateCw, ShieldCheck, ShieldOff, Star, Trash2, UserCheck, UserMinus, UserX } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronUp, Copy, KeyRound, MailPlus, MoreHorizontal, Plus, RotateCw, ShieldCheck, ShieldOff, Star, Trash2, UserCheck, UserMinus, UserX } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "../components/app-shell.tsx";
 import { api, type Me } from "../lib/api.ts";
-import { useApiMutation } from "../lib/people.ts";
+import { MAIN_NAV, visibleNav } from "../lib/nav.ts";
+import { useApiMutation, useEmployees } from "../lib/people.ts";
+import { PROJECT_LEAD_KEYS, useProjectLeads } from "../lib/project-leads.ts";
 
 /*
- * Settings → Roles & access. Each business makes its own roles here and gives one to each
- * person. People join through Webrizen (where the organization is a Webrizen one) or with an
+ * Settings → Roles & access. Each business makes its own roles here and gives each person
+ * one or more. People join through Webrizen (where the organization is a Webrizen one) or with an
  * Operant account (email and password) they're invited to from here. Owners and admins can
  * always do everything.
  */
@@ -49,11 +51,19 @@ interface Person {
   name: string;
   email: string;
   image: string | null;
-  roleId: string | null;
+  /** Empty means the default role. */
+  roleIds: string[];
   status: "active" | "blocked";
   orgRole: "owner" | "admin" | "member";
   /** webrizen: signs in with Webrizen SSO. local: an Operant account (email and password). */
   auth: "webrizen" | "local";
+}
+/** An email Operant knows (an HR record or an open invitation) whose owner hasn't signed in yet. */
+interface PendingPerson {
+  email: string;
+  name: string;
+  roleIds: string[];
+  invited: boolean;
 }
 interface Invitation {
   id: string;
@@ -85,7 +95,7 @@ const AREAS: { resource: string; label: string; actions: Record<string, string> 
   { resource: "project", label: "Projects", actions: { read: "See projects", create: "Start projects", update: "Edit projects", archive: "Archive projects" } },
   { resource: "task", label: "Tasks", actions: { read: "See tasks", create: "Create tasks", update: "Update tasks", assign: "Assign tasks", delete: "Delete tasks" } },
   { resource: "channel", label: "Channels", actions: { read: "Read channels", create: "Start channels", manage: "Manage any channel" } },
-  { resource: "client", label: "Clients", actions: { read: "See clients", create: "Add clients", update: "Edit clients" } },
+  { resource: "client", label: "Clients", actions: { read: "See clients", create: "Add clients", update: "Edit clients", delete: "Delete clients" } },
   { resource: "invoice", label: "Invoices and quotes", actions: { read: "See them", create: "Create", update: "Edit", send: "Send", void: "Cancel" } },
   { resource: "payment", label: "Payments", actions: { read: "See payments", record: "Record payments", refund: "Refund" } },
   { resource: "report", label: "Reports", actions: { read_work: "Work reports", read_finance: "Finance reports" } },
@@ -430,18 +440,147 @@ function PersonMenu({ m, me }: { m: Person; me: Me }) {
   );
 }
 
+/* ---------------- Emails and roles: tick what each person can do ---------------- */
+
+/** The roles that count: the ones they have, or the default role when they have none. */
+const effective = (ids: string[], roles: Role[]) => (ids.length ? roles.filter((r) => ids.includes(r.id)) : roles.filter((r) => r.isDefault));
+const roleNames = (ids: string[], roles: Role[]) => effective(ids, roles).map((r) => r.name).join(", ");
+
+/** The sections of Operant someone with these roles finds in their menu. */
+function sectionsFor(held: Role[], me: Me) {
+  const permissions: Perms = {};
+  for (const r of held) for (const [k, v] of Object.entries(r.permissions)) permissions[k] = [...(permissions[k] ?? []), ...v];
+  return visibleNav(MAIN_NAV, { settings: me.settings, org: { permissions } })
+    .filter((n) => n.to !== "/")
+    .map((n) => (n.children?.length === 1 ? n.children[0]!.label : n.label));
+}
+
+function EmailRolesRow({ person, roles, me }: { person: { id?: string; email: string; name: string; roleIds: string[]; note?: string }; roles: Role[]; me: Me }) {
+  const saved = effective(person.roleIds, roles).map((r) => r.id);
+  const [draft, setDraft] = useState<string[] | null>(null);
+  const ticked = draft ?? saved;
+  const dirty = draft !== null && (draft.length !== saved.length || draft.some((id) => !saved.includes(id)));
+  const save = useApiMutation(
+    (roleIds: string[]) =>
+      person.id
+        ? api(`access/${person.id}`, { method: "PATCH", body: JSON.stringify({ roleIds }) })
+        : api("access/pending", { method: "PUT", body: JSON.stringify({ email: person.email, roleIds }) }),
+    {
+      invalidate: KEYS,
+      success: person.id ? `Roles saved for ${person.email}` : `Roles saved. They apply when ${person.email} first signs in.`,
+      onSuccess: () => setDraft(null),
+    },
+  );
+  const sees = sectionsFor(effective(ticked, roles), me);
+
+  return (
+    <li className="grid gap-3 py-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)] sm:gap-6">
+      <div className="min-w-0">
+        <div className="truncate font-medium" title={person.email}>
+          {person.email}
+        </div>
+        <div className="truncate text-sm text-tertiary">{person.name}</div>
+        {person.note ? <div className="mt-1 text-xs text-quaternary">{person.note}</div> : null}
+      </div>
+      <div className="min-w-0">
+        <div role="group" aria-label={`Roles for ${person.email}`} className="flex flex-wrap gap-x-5 gap-y-2.5">
+          {roles.map((r) => (
+            <Checkbox
+              key={r.id}
+              label={r.name}
+              isSelected={ticked.includes(r.id)}
+              isDisabled={save.isPending}
+              onChange={(on) => setDraft(on ? [...ticked, r.id] : ticked.filter((id) => id !== r.id))}
+            />
+          ))}
+        </div>
+        <p className="mt-2 text-xs text-tertiary">
+          {ticked.length ? null : `With nothing ticked they get ${roleNames([], roles)}, the default role. `}
+          {sees.length ? `Sees ${sees.join(", ")}` : "Sees only Home"}
+        </p>
+        {dirty ? (
+          <div className="mt-3 flex gap-2">
+            <Button size="sm" variant="primary" disabled={save.isPending} onClick={() => save.mutate(ticked)}>
+              {save.isPending ? "Saving…" : "Save"}
+            </Button>
+            <Button size="sm" variant="ghost" disabled={save.isPending} onClick={() => setDraft(null)}>
+              Cancel
+            </Button>
+          </div>
+        ) : null}
+      </div>
+    </li>
+  );
+}
+
+function EmailRolesCard({ roles, me }: { roles: Role[]; me: Me }) {
+  const { data, isLoading } = useQuery({ queryKey: ["access"], queryFn: () => api<{ members: Person[]; pending: PendingPerson[] }>("access") });
+  const [q, setQ] = useState("");
+  const needle = q.trim().toLowerCase();
+  const match = (p: { name: string; email: string }) => !needle || p.name.toLowerCase().includes(needle) || p.email.toLowerCase().includes(needle);
+  const members = (data?.members ?? []).filter(match);
+  const pending = (data?.pending ?? []).filter(match);
+
+  return (
+    <Card className="p-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <h2 className="text-lg font-bold">Emails and roles</h2>
+          <p className="mt-1 text-sm text-tertiary">
+            Tick what each email can do, then save. Whoever signs in with that email sees the sections their roles include: HR opens People, for example. With several
+            ticked, they get everything those roles allow.
+          </p>
+        </div>
+        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search emails" aria-label="Search emails" className="w-full sm:w-48" />
+      </div>
+      {isLoading ? (
+        <Skeleton className="mt-4 h-40" />
+      ) : members.length + pending.length === 0 ? (
+        <p className="mt-4 text-sm text-tertiary">{needle ? "No email or name matches." : "No one here yet."}</p>
+      ) : (
+        <>
+          <div aria-hidden className="mt-5 hidden border-b border-secondary pb-2 text-xs font-semibold text-tertiary sm:grid sm:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)] sm:gap-6">
+            <span>Email and name</span>
+            <span>Roles</span>
+          </div>
+          <ul className="divide-y divide-secondary">
+            {members.map((m) =>
+              m.orgRole === "member" ? (
+                <EmailRolesRow key={m.id} person={{ ...m, note: m.status === "blocked" ? "Access is turned off" : undefined }} roles={roles} me={me} />
+              ) : (
+                <li key={m.id} className="grid gap-3 py-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)] sm:gap-6">
+                  <div className="min-w-0">
+                    <div className="truncate font-medium" title={m.email}>
+                      {m.email}
+                    </div>
+                    <div className="truncate text-sm text-tertiary">{m.name}</div>
+                  </div>
+                  <p className="text-sm text-tertiary">{m.orgRole === "owner" ? "Owner" : "Admin"}: sees and can do everything, so there are no roles to tick.</p>
+                </li>
+              ),
+            )}
+            {pending.map((p) => (
+              <EmailRolesRow
+                key={p.email}
+                person={{ ...p, note: p.invited ? "Invited, hasn't signed in yet" : "Hasn't been invited yet" }}
+                roles={roles}
+                me={me}
+              />
+            ))}
+          </ul>
+        </>
+      )}
+    </Card>
+  );
+}
+
 function PeopleCard({ roles, me }: { roles: Role[]; me: Me }) {
-  const { data, isLoading } = useQuery({ queryKey: ["access"], queryFn: () => api<{ members: Person[] }>("access") });
+  const { data, isLoading } = useQuery({ queryKey: ["access"], queryFn: () => api<{ members: Person[]; pending: PendingPerson[] }>("access") });
   const [q, setQ] = useState("");
   const [inviting, setInviting] = useState(false);
-  const setRole =useApiMutation(({ id, roleId }: { id: string; roleId: string }) => api(`access/${id}`, { method: "PATCH", body: JSON.stringify({ roleId }) }), {
-    invalidate: KEYS,
-    success: "Role changed. It applies straight away.",
-  });
   const setBlocked = useApiMutation(({ id, blocked }: { id: string; blocked: boolean }) => api(`access/${id}`, { method: "PATCH", body: JSON.stringify({ blocked }) }), {
     invalidate: KEYS,
   });
-  const defaultRole = roles.find((r) => r.isDefault);
   const people = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return (data?.members ?? []).filter((m) => !needle || m.name.toLowerCase().includes(needle) || m.email.toLowerCase().includes(needle));
@@ -454,8 +593,8 @@ function PeopleCard({ roles, me }: { roles: Role[]; me: Me }) {
           <h2 className="text-lg font-bold">People</h2>
           <p className="mt-1 text-sm text-tertiary">
             {me.org.managedBy === "webrizen"
-              ? `Everyone in ${me.org.name} on Webrizen can open Operant, and you can invite others with an Operant account. Choose what each person can do, or turn their access off.`
-              : "Everyone you invite gets an Operant account. Choose what each person can do, or turn their access off."}
+              ? `Everyone in ${me.org.name} on Webrizen can open Operant, and you can invite others with an Operant account. Turn someone's access off here; their roles are set under Emails and roles.`
+              : "Everyone you invite gets an Operant account. Turn someone's access off here; their roles are set under Emails and roles."}
           </p>
         </div>
         <div className="flex w-full gap-2 sm:w-auto">
@@ -496,19 +635,7 @@ function PeopleCard({ roles, me }: { roles: Role[]; me: Me }) {
                 ) : (
                   <>
                     {m.status === "blocked" ? <Badge tone="warning">Access off</Badge> : null}
-                    <Select
-                      aria-label={`Role for ${m.name}`}
-                      className="w-44"
-                      value={m.roleId ?? defaultRole?.id ?? ""}
-                      onChange={(e) => setRole.mutate({ id: m.id, roleId: e.target.value })}
-                    >
-                      {roles.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {r.name}
-                          {r.isDefault && !m.roleId ? " (default)" : ""}
-                        </option>
-                      ))}
-                    </Select>
+                    <span className="text-sm text-secondary">{roleNames(m.roleIds, roles)}</span>
                     {!self ? (
                       <Button
                         size="sm"
@@ -531,6 +658,114 @@ function PeopleCard({ roles, me }: { roles: Role[]; me: Me }) {
   );
 }
 
+/* ---------------- Project leads: who gets work from accepted quotations ---------------- */
+
+function ProjectLeadsCard({ canManage }: { canManage: boolean }) {
+  const { data, isLoading } = useProjectLeads();
+  const { data: people } = useEmployees();
+  const [adding, setAdding] = useState("");
+  const leads = data?.leads ?? [];
+  const save = useApiMutation(
+    (ids: string[]) => api("project-leads", { method: "PUT", body: JSON.stringify({ employeeIds: ids }) }),
+    { invalidate: PROJECT_LEAD_KEYS, success: "Project leads saved" },
+  );
+  const ids = leads.map((l) => l.employeeId);
+  const move = (i: number, by: -1 | 1) => {
+    const next = [...ids];
+    [next[i], next[i + by]] = [next[i + by]!, next[i]!];
+    save.mutate(next);
+  };
+  const candidates = (people?.employees ?? []).filter((e) => e.status !== "offboarded" && !ids.includes(e.id));
+
+  return (
+    <Card className="p-6">
+      <div>
+        <h2 className="text-lg font-bold">Project leads for accepted quotations</h2>
+        <p className="mt-1 text-sm text-tertiary">
+          When a client accepts a quotation, Operant starts a project and gives it to one of these people: whoever has the fewest open tasks. If two are level, the one
+          higher on the list gets it. Nobody outside this list is ever assigned.
+        </p>
+      </div>
+
+      {isLoading ? (
+        <Skeleton className="mt-4 h-24" />
+      ) : leads.length === 0 ? (
+        <div className="mt-4 flex gap-3 rounded-xl border border-secondary bg-warning-primary p-4 text-sm">
+          <AlertTriangle className="mt-0.5 size-5 shrink-0 text-fg-warning-primary" />
+          <div>
+            <div className="font-semibold text-primary">No one is set up yet</div>
+            <p className="mt-0.5 text-tertiary">Projects from accepted quotations will start without anyone leading them. Add the people who should pick them up.</p>
+          </div>
+        </div>
+      ) : (
+        <ol className="mt-4 divide-y divide-secondary rounded-xl border border-secondary">
+          {leads.map((l, i) => (
+            <li key={l.employeeId} className={cn("flex flex-wrap items-center gap-3 px-3 py-2.5", !l.available && "opacity-60")}>
+              <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-secondary text-sm font-semibold text-secondary" aria-label={`Place ${l.place}`}>
+                {l.place}
+              </span>
+              <Avatar name={l.name} className="size-8" />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="truncate font-semibold">{l.name}</span>
+                  {data?.next?.employeeId === l.employeeId ? (
+                    <Badge tone="brand" pill>
+                      Next up
+                    </Badge>
+                  ) : null}
+                  {!l.available ? <Badge pill>Has left: never picked</Badge> : null}
+                </div>
+                <div className="truncate text-xs text-tertiary">
+                  {[l.jobTitle, `${l.openTasks} open ${l.openTasks === 1 ? "task" : "tasks"}`, l.activeProjects ? `leads ${l.activeProjects} active ${l.activeProjects === 1 ? "project" : "projects"}` : null]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </div>
+              </div>
+              {canManage ? (
+                <div className="flex gap-1">
+                  <Button size="icon" variant="ghost" aria-label={`Move ${l.name} up`} disabled={i === 0 || save.isPending} onClick={() => move(i, -1)}>
+                    <ChevronUp />
+                  </Button>
+                  <Button size="icon" variant="ghost" aria-label={`Move ${l.name} down`} disabled={i === leads.length - 1 || save.isPending} onClick={() => move(i, 1)}>
+                    <ChevronDown />
+                  </Button>
+                  <Button size="icon" variant="ghost" aria-label={`Remove ${l.name}`} disabled={save.isPending} onClick={() => save.mutate(ids.filter((x) => x !== l.employeeId))}>
+                    <Trash2 />
+                  </Button>
+                </div>
+              ) : null}
+            </li>
+          ))}
+        </ol>
+      )}
+
+      {canManage ? (
+        <form
+          className="mt-4 flex flex-wrap gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!adding) return;
+            save.mutate([...ids, adding], { onSuccess: () => setAdding("") });
+          }}
+        >
+          <Select value={adding} onChange={(e) => setAdding(e.target.value)} className="min-w-0 flex-1" aria-label="Person to add">
+            <option value="">{candidates.length ? `Add someone in place ${leads.length + 1}…` : "Everyone in People is already on the list"}</option>
+            {candidates.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.fullName}
+                {e.jobTitle ? ` · ${e.jobTitle}` : ""}
+              </option>
+            ))}
+          </Select>
+          <Button type="submit" disabled={!adding || save.isPending}>
+            <Plus className="size-4" /> Add
+          </Button>
+        </form>
+      ) : null}
+    </Card>
+  );
+}
+
 export function RolesSettingsPage({ me }: { me: Me }) {
   const canManage = can(me.org.permissions, "settings", "manage");
   const { data, isLoading } = useQuery({ queryKey: ["roles"], queryFn: () => api<{ roles: Role[] }>("roles") });
@@ -542,7 +777,7 @@ export function RolesSettingsPage({ me }: { me: Me }) {
         description={
           me.org.managedBy === "webrizen"
             ? "Who can do what in Operant. People join through Webrizen, or with an Operant account you invite them to; everything about their access here is up to you."
-            : "Who can do what in Operant. Invite your team, give each person a role, and turn access off when someone leaves."
+            : "Who can do what in Operant. Invite your team, tick each person's roles, and turn access off when someone leaves."
         }
       />
       {isLoading || !data ? (
@@ -550,6 +785,8 @@ export function RolesSettingsPage({ me }: { me: Me }) {
       ) : (
         <>
           <RolesCard roles={data.roles} canManage={canManage} />
+          {canManage ? <EmailRolesCard roles={data.roles} me={me} /> : null}
+          <ProjectLeadsCard canManage={canManage} />
           {canManage ? <PeopleCard roles={data.roles} me={me} /> : null}
           {canManage ? <InvitationsCard /> : null}
         </>

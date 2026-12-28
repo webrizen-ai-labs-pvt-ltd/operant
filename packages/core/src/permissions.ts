@@ -12,7 +12,7 @@ export const PERMISSIONS = {
   project: ["read", "create", "update", "archive"],
   task: ["read", "create", "update", "assign", "delete"],
   channel: ["read", "create", "manage"],
-  client: ["read", "create", "update"],
+  client: ["read", "create", "update", "delete"],
   invoice: ["read", "create", "update", "send", "void"],
   payment: ["read", "record", "refund"],
   report: ["read_work", "read_finance"],

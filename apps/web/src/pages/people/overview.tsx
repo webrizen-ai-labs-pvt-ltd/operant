@@ -1,12 +1,15 @@
+import { can } from "@operant/core";
 import { Avatar, Button, Em, EmptyState, KpiTile, PageHero, Panel, ProgressRing } from "@operant/ui";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowRight, CalendarDays, CalendarOff, CheckSquare, ClipboardCheck, PieChart, Plus, Sparkles, UserPlus, Users } from "lucide-react";
 import { formatDate, plural, useBalances, useMyOnboardingItems, usePeopleSummary } from "../../lib/people.ts";
+import type { Me } from "../../lib/api.ts";
+import { DirectorySection } from "./directory.tsx";
 import { PageBody } from "./layout.tsx";
 
 const short = (d: string | null) => formatDate(d, { day: "numeric", month: "short" });
 
-export function PeopleOverviewPage() {
+export function PeopleOverviewPage({ me }: { me: Me }) {
   const navigate = useNavigate();
   const { data: s } = usePeopleSummary();
   const { data: balances } = useBalances();
@@ -52,11 +55,11 @@ export function PeopleOverviewPage() {
                 <CalendarDays /> Request leave
               </Link>
             </Button>
-            <Button variant="primary" asChild>
-              <Link to="/people/directory" search={{ add: true }}>
+            {can(me.org.permissions, "employee", "create") ? (
+              <Button variant="primary" onClick={() => navigate({ to: "/people", search: { add: true }, resetScroll: false })}>
                 <Plus /> Add employee
-              </Link>
-            </Button>
+              </Button>
+            ) : null}
           </>
         }
       />
@@ -68,7 +71,7 @@ export function PeopleOverviewPage() {
           tone="var(--people)"
           value={s?.headcount ?? "—"}
           hint={s?.joinersThisMonth.length ? `${plural(s.joinersThisMonth.length, "new joiner")} this month` : "No new joiners this month"}
-          onClick={() => navigate({ to: "/people/directory" })}
+          onClick={() => document.getElementById("directory")?.scrollIntoView({ behavior: "smooth" })}
         />
         <KpiTile
           label="Out today"
@@ -253,6 +256,8 @@ export function PeopleOverviewPage() {
           </ul>
         </Panel>
       </div>
+
+      <DirectorySection me={me} />
     </PageBody>
   );
 }

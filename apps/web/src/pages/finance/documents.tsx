@@ -1,7 +1,8 @@
 import { can, supplyTypeFor } from "@operant/core";
 import { Avatar, Button, Card, cn, DateInput, Dialog, DialogContent, EmptyState, Field, Input, Segmented, Select, Skeleton, Textarea } from "@operant/ui";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { ArrowLeft, Ban, Banknote, Landmark, BellRing, Copy, ExternalLink, FilePlus2, FileText, Link2, Printer, ReceiptIndianRupee, Search, Send, Split, Trash2 } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, ArrowLeft, Ban, Banknote, Landmark, BellRing, Copy, ExternalLink, FilePlus2, FileText, FolderKanban, Link2, Printer, ReceiptIndianRupee, Search, Send, Split, Trash2 } from "lucide-react";
 import { useDeferredValue, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "../../components/app-shell.tsx";
@@ -27,13 +28,15 @@ import {
   useTaxRates,
 } from "../../lib/finance.ts";
 import { formatDate, useApiMutation } from "../../lib/people.ts";
-import { useProjects } from "../../lib/work.ts";
+import { useProjects, WORK_KEYS } from "../../lib/work.ts";
 import { useCrumb } from "../../lib/breadcrumbs.ts";
+import { useProjectLeads } from "../../lib/project-leads.ts";
 import { ClientDialog } from "./clients.tsx";
 import { InstallmentsCard, SplitDialog } from "./installments.tsx";
 import { InvoiceDocument } from "./invoice-document.tsx";
 import { FinanceBody, StatusPill } from "./layout.tsx";
 import { emptyLine, LineEditor } from "./line-editor.tsx";
+import { ProjectDialog, type ProjectDefaults } from "../work/projects.tsx";
 
 const todayLocal = () => {
   const d = new Date();
@@ -415,7 +418,48 @@ function Editor({ me, kind, initial }: { me: Me; kind: DocKind; initial?: DocDet
         ) : null}
       </div>
       {addingClient ? <ClientDialog open onOpenChange={setAddingClient} onSaved={(id) => setClientId(id)} /> : null}
+      {kind === "quote" && !initial ? <NoProjectLeadsWarning me={me} /> : null}
     </FinanceBody>
+  );
+}
+
+/**
+ * Shown when starting a new quotation while nobody is set up to lead the work: if the client accepts,
+ * the project would start with no one assigned. Points to Settings → Roles & access.
+ */
+function NoProjectLeadsWarning({ me }: { me: Me }) {
+  const navigate = useNavigate();
+  const { data } = useProjectLeads();
+  const [dismissed, setDismissed] = useState(false);
+  const nobody = Boolean(data && !data.leads.some((l) => l.available));
+  if (!nobody || dismissed) return null;
+  const canSetUp = can(me.org.permissions, "settings", "manage");
+  return (
+    <Dialog open onOpenChange={(o) => !o && setDismissed(true)}>
+      <DialogContent
+        title="This work won't be assigned to anyone"
+        icon={AlertTriangle}
+        iconColor="warning"
+        className="w-[min(480px,calc(100vw-32px))]"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setDismissed(true)}>
+              Continue anyway
+            </Button>
+            {canSetUp ? (
+              <Button variant="primary" onClick={() => navigate({ to: "/settings/roles" })}>
+                Set up project leads
+              </Button>
+            ) : null}
+          </>
+        }
+      >
+        <p className="text-sm text-tertiary">
+          If the client accepts this quotation, its project starts with nobody leading it. {canSetUp ? "Please set up your people" : "Ask an admin to set up your people"} under{" "}
+          <b className="text-secondary">Settings → Roles &amp; access → Project leads for accepted quotations</b>, so the work is assigned automatically.
+        </p>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -485,7 +529,17 @@ function DocumentView({ me, detail }: { me: Me; detail: DocDetail }) {
   const navigate = useNavigate();
   const [paying, setPaying] = useState(false);
   const [splitting, setSplitting] = useState(false);
+  const [startingProject, setStartingProject] = useState(false);
+  const qc = useQueryClient();
   const d = detail.document;
+  // An accepted quote can become a project: its name, client, date and scope fill in the new project.
+  const canStartProject = d.kind === "quote" && d.status === "accepted" && can(me.org.permissions, "project", "create");
+  const projectDefaults: ProjectDefaults = {
+    name: detail.lines[0]?.description.split("\n")[0]?.trim() || `${detail.client.name} project`,
+    description: [`From quotation ${d.number ?? ""}`.trim(), ...detail.lines.map((l) => `• ${l.description.split("\n")[0]}`)].join("\n"),
+    clientId: d.clientId,
+    startDate: d.issueDate,
+  };
   const today = todayLocal();
   // With an instalment plan, what matters is when the next instalment is due.
   const nextDue = detail.installments?.plan.status === "active" ? detail.installments.installments.find((r) => r.status === "scheduled" || r.status === "billed")?.dueDate : undefined;
@@ -506,7 +560,22 @@ function DocumentView({ me, detail }: { me: Me; detail: DocDetail }) {
     invalidate: FINANCE_KEYS,
     onSuccess: (r) => go(r.document.id),
   });
-  const quoteStatus = useApiMutation((status: string) => api(`finance/documents/${d.id}/quote-status`, { method: "POST", body: JSON.stringify({ status }) }), { invalidate: FINANCE_KEYS });
+  const quoteStatus = useApiMutation(
+    (status: string) =>
+      api<{ project: { id: string; created: boolean; leadName: string | null } | null }>(`finance/documents/${d.id}/quote-status`, { method: "POST", body: JSON.stringify({ status }) }),
+    {
+      invalidate: [...FINANCE_KEYS, ...WORK_KEYS],
+      // Accepting a quote starts its project, led by the least busy manager.
+      onSuccess: (r) => {
+        if (!r.project?.created) return;
+        const project = r.project;
+        toast.success("Quote accepted, project created", {
+          description: project.leadName ? `${project.leadName} is leading it.` : "Nobody is set up under Settings → Roles & access → Project leads, so no one is leading it.",
+          action: { label: "Open", onClick: () => navigate({ to: "/work/projects/$id", params: { id: project.id } }) },
+        });
+      },
+    },
+  );
   const link = useApiMutation(() => api<{ url: string }>(`finance/documents/${d.id}/payment-link`, { method: "POST" }), {
     invalidate: FINANCE_KEYS,
     onSuccess: (r) => {
@@ -606,6 +675,19 @@ function DocumentView({ me, detail }: { me: Me; detail: DocDetail }) {
                   <FileText /> Convert to invoice
                 </Button>
               ) : null}
+              {canStartProject ? (
+                detail.project ? (
+                  <Button asChild>
+                    <Link to="/work/projects/$id" params={{ id: detail.project.id }}>
+                      <FolderKanban /> Open project
+                    </Link>
+                  </Button>
+                ) : (
+                  <Button onClick={() => setStartingProject(true)}>
+                    <FolderKanban /> Create a project
+                  </Button>
+                )
+              ) : null}
               {detail.publicUrl ? (
                 <Button asChild>
                   <a href={detail.publicUrl} target="_blank" rel="noreferrer">
@@ -680,6 +762,19 @@ function DocumentView({ me, detail }: { me: Me; detail: DocDetail }) {
       </div>
       {paying ? <RecordPaymentDialog open onOpenChange={setPaying} detail={detail} /> : null}
       {splitting ? <SplitDialog open onOpenChange={setSplitting} detail={detail} /> : null}
+      {startingProject ? (
+        <ProjectDialog
+          open
+          onOpenChange={setStartingProject}
+          title={`Project from ${d.number ?? "this quotation"}`}
+          defaults={projectDefaults}
+          onCreated={async (projectId) => {
+            // Link the quote to its project, so the quote shows it and invoices converted from it carry it.
+            await api(`finance/documents/${d.id}`, { method: "PATCH", body: JSON.stringify({ projectId }) });
+            await Promise.all(["finance-doc", "finance-docs"].map((k) => qc.invalidateQueries({ queryKey: [k] })));
+          }}
+        />
+      ) : null}
     </FinanceBody>
   );
 }

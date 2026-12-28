@@ -11,22 +11,41 @@ import { WorkBody } from "./layout.tsx";
 
 export const PROJECT_COLORS = ["#ff5a1f", "#4c6e9e", "#2e8b6e", "#c8a24a", "#9b5de5", "#d7263d", "#0ea5a4", "#8a8178"];
 
-export function ProjectDialog({ open, onOpenChange, project }: { open: boolean; onOpenChange: (o: boolean) => void; project?: ProjectSummary }) {
+/** Values a new project starts with, e.g. when it's started from an accepted quote. */
+export type ProjectDefaults = { name?: string; description?: string; clientId?: string; startDate?: string; dueDate?: string };
+
+export function ProjectDialog({
+  open,
+  onOpenChange,
+  project,
+  defaults,
+  title,
+  onCreated,
+}: {
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  project?: ProjectSummary;
+  defaults?: ProjectDefaults;
+  /** Heading for a new project; defaults to "New project". */
+  title?: string;
+  /** Runs after a new project is created, before opening it (e.g. to link it back to a quote). */
+  onCreated?: (id: string) => Promise<unknown> | void;
+}) {
   const navigate = useNavigate();
   const { data: people } = useEmployees();
   const { data: goalData } = useGoals();
   const { data: existing } = useProjects("current");
-  const [name, setName] = useState(project?.name ?? "");
-  const [key, setKey] = useState(project?.key ?? "");
+  const [name, setName] = useState(project?.name ?? defaults?.name ?? "");
+  const [key, setKey] = useState(project?.key ?? (defaults?.name ? projectKeyFrom(defaults.name) : ""));
   const [keyTouched, setKeyTouched] = useState(Boolean(project));
-  const [description, setDescription] = useState(project?.description ?? "");
+  const [description, setDescription] = useState(project?.description ?? defaults?.description ?? "");
   const [lead, setLead] = useState(project?.leadEmployeeId ?? "");
   const [goalId, setGoal] = useState(project?.goalId ?? "");
-  const [clientId, setClient] = useState(project?.clientId ?? "");
+  const [clientId, setClient] = useState(project?.clientId ?? defaults?.clientId ?? "");
   const { data: clientData } = useQuery({ queryKey: ["clients", ""], queryFn: () => api<{ clients: { id: string; name: string }[] }>("clients"), retry: false });
   const [color, setColor] = useState(project?.color ?? PROJECT_COLORS[0]!);
-  const [startDate, setStart] = useState(project?.startDate ?? new Date().toISOString().slice(0, 10));
-  const [dueDate, setDue] = useState(project?.dueDate ?? "");
+  const [startDate, setStart] = useState(project?.startDate ?? defaults?.startDate ?? new Date().toISOString().slice(0, 10));
+  const [dueDate, setDue] = useState(project?.dueDate ?? defaults?.dueDate ?? "");
   const [template, setTemplate] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -50,6 +69,7 @@ export function ProjectDialog({ open, onOpenChange, project }: { open: boolean; 
         method: "POST",
         body: JSON.stringify({ ...body, ...(keyTouched && key ? { key } : {}), ...(template ? { templateProjectId: template } : {}) }),
       });
+      await onCreated?.(r.project.id);
       return r.project.id;
     },
     {
@@ -65,7 +85,7 @@ export function ProjectDialog({ open, onOpenChange, project }: { open: boolean; 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        title={project ? "Project settings" : "New project"}
+        title={project ? "Project settings" : (title ?? "New project")}
         icon={FolderKanban}
         className="w-[min(600px,calc(100vw-32px))]"
         footer={

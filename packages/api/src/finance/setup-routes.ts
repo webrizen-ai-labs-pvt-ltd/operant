@@ -1,10 +1,11 @@
 import { INDIAN_STATES, isValidGstin, stateOfGstin, uuidv7 } from "@operant/core";
-import { clientContacts, clients, financeSettings, invoices, items, taxRates } from "@operant/db";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { clientContacts, clients, financeSettings, invoices, items, projects, recurringInvoices, taxRates, threads } from "@operant/db";
+import { and, asc, count, eq, inArray, isNull, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { orgSender, sendAsOrg } from "../email/org-mail.ts";
+import { confirmPassword } from "../accounts/auth-routes.ts";
 import { audit } from "../audit.ts";
 import type { AppEnv } from "../context.ts";
 import { notFound } from "../helpers.ts";
@@ -12,6 +13,23 @@ import { requirePermission } from "../middleware.ts";
 import { likePattern, validate } from "../validate.ts";
 import { loadSettings } from "./service.ts";
 import { MAIL_REASON, renderEmail } from "./email.ts";
+
+/** What goes with a client when it's deleted, and how many issued invoices or credit notes stand in the way. */
+async function clientDeletion(db: Pick<AppEnv["Variables"]["deps"]["db"], "select">, orgId: string, clientId: string) {
+  const docs = await db
+    .select({ kind: invoices.kind, status: invoices.status })
+    .from(invoices)
+    .where(and(eq(invoices.orgId, orgId), eq(invoices.clientId, clientId)));
+  const [retainers] = await db.select({ n: count() }).from(recurringInvoices).where(and(eq(recurringInvoices.orgId, orgId), eq(recurringInvoices.clientId, clientId)));
+  const [linked] = await db.select({ n: count() }).from(projects).where(and(eq(projects.orgId, orgId), eq(projects.clientId, clientId)));
+  return {
+    issued: docs.filter((d) => d.kind !== "quote" && d.status !== "draft").length,
+    quotes: docs.filter((d) => d.kind === "quote").length,
+    drafts: docs.filter((d) => d.kind !== "quote" && d.status === "draft").length,
+    retainers: Number(retainers?.n ?? 0),
+    projects: Number(linked?.n ?? 0),
+  };
+}
 
 const text = (max: number) =>
   z
@@ -325,6 +343,52 @@ export const financeSetupRoutes = new Hono<AppEnv>()
     const contacts = await db.select().from(clientContacts).where(eq(clientContacts.clientId, client.id)).orderBy(asc(clientContacts.name));
     return c.json({ client, contacts });
   })
+
+  /** What deleting this client would remove, and whether issued invoices prevent it. */
+  .get("/clients/:id/deletion", requirePermission("client", "delete"), async (c) => {
+    const { db } = c.get("deps");
+    const org = c.get("org");
+    const id = c.req.param("id");
+    const [client] = await db.select({ id: clients.id }).from(clients).where(and(eq(clients.orgId, org.id), eq(clients.id, id)));
+    if (!client) notFound("Client not found");
+    return c.json(await clientDeletion(db, org.id, id));
+  })
+
+  /**
+   * Delete a client for good, after checking the person's login password. Quotes, drafts, retainers,
+   * contacts and notes go with it; projects stay, without a client. Issued invoices and credit notes
+   * are tax records, so a client who has any can only be archived.
+   */
+  .post(
+    "/clients/:id/delete",
+    requirePermission("client", "delete"),
+    validate("json", z.object({ password: z.string().min(1, "Enter your password").max(200) })),
+    async (c) => {
+      const deps = c.get("deps");
+      const { db } = deps;
+      const org = c.get("org");
+      const id = c.req.param("id");
+      const [client] = await db.select({ id: clients.id, name: clients.name }).from(clients).where(and(eq(clients.orgId, org.id), eq(clients.id, id)));
+      if (!client) notFound("Client not found");
+      await confirmPassword(deps, c.get("viewer")!, c.req.valid("json").password);
+      const removed = await db.transaction(async (tx) => {
+        const found = await clientDeletion(tx, org.id, id);
+        if (found.issued) {
+          throw new HTTPException(409, { message: `${client.name} has issued invoices, which have to be kept for tax. Archive them instead.` });
+        }
+        const docs = (await tx.select({ id: invoices.id }).from(invoices).where(and(eq(invoices.orgId, org.id), eq(invoices.clientId, id)))).map((d) => d.id);
+        await tx.delete(threads).where(and(eq(threads.orgId, org.id), eq(threads.subjectType, "client"), eq(threads.subjectId, id)));
+        if (docs.length) {
+          await tx.delete(threads).where(and(eq(threads.orgId, org.id), eq(threads.subjectType, "invoice"), inArray(threads.subjectId, docs)));
+          await tx.delete(invoices).where(and(eq(invoices.orgId, org.id), inArray(invoices.id, docs)));
+        }
+        await tx.delete(clients).where(and(eq(clients.orgId, org.id), eq(clients.id, id)));
+        return found;
+      });
+      await audit(c, "client.deleted", { type: "client", id }, { name: client.name, quotes: removed.quotes, drafts: removed.drafts, retainers: removed.retainers });
+      return c.json({ ok: true });
+    },
+  )
 
   .post("/clients", requirePermission("client", "create"), validate("json", clientInput), async (c) => {
     const { contacts = [], ...input } = normalizeClient(c.req.valid("json"));

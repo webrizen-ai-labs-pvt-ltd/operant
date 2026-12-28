@@ -353,7 +353,7 @@ function CreateMenu({ me }: { me: Me }) {
     { show: can(p, "task", "create"), icon: ListPlus, label: "Task", hint: "Add to My work", go: () => navigate({ to: "/work" }) },
     { show: can(p, "invoice", "create"), icon: FilePlus2, label: "Invoice", hint: "GST invoice", go: () => navigate({ to: "/finance/new", search: { kind: "invoice" } }) },
     { show: can(p, "leave", "request"), icon: CalendarPlus, label: "Leave request", hint: "Time off", go: () => navigate({ to: "/people/leave" }) },
-    { show: can(p, "employee", "create"), icon: UserPlus, label: "Employee", hint: "Add to directory", go: () => navigate({ to: "/people/directory", search: { add: true } }) },
+    { show: can(p, "employee", "create"), icon: UserPlus, label: "Employee", hint: "Add to directory", go: () => navigate({ to: "/people", search: { add: true } }) },
     { show: can(p, "channel", "create"), icon: Hash, label: "Channel", hint: "Start a conversation", go: () => navigate({ to: "/collab" }) },
   ].filter((i) => i.show);
   if (!items.length) return null;

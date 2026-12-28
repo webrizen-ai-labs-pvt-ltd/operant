@@ -1,10 +1,11 @@
-import { type Db, employees, invitations, localTokens, localUsers, members, orgSettings, orgs, roles } from "@operant/db";
+import { type Db, employees, invitations, localTokens, localUsers, members, orgSettings, orgs, pendingRoles, roles } from "@operant/db";
 import { and, asc, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { ApiDeps } from "../context.ts";
 import { seedOrgDefaults } from "../defaults.ts";
 import { sendAsOrg } from "../email/org-mail.ts";
 import { deliver, type MailResult, renderEmail } from "../finance/email.ts";
+import { clearPendingRoles, memberRoleColumns } from "../roles.ts";
 import { randomToken, sha256Hex } from "../secrets.ts";
 
 /*
@@ -71,11 +72,16 @@ export async function addLocalMember(
   db: Db,
   input: { orgId: string; user: { id: string; email: string; name: string }; roleId: string | null; admin: boolean },
 ) {
+  // Roles ticked for this email in Roles & access come before the one on the invitation.
+  const [ticked] = await db
+    .select({ roleIds: pendingRoles.roleIds })
+    .from(pendingRoles)
+    .where(and(eq(pendingRoles.orgId, input.orgId), eq(pendingRoles.email, input.user.email.toLowerCase())));
   const values = {
     email: input.user.email,
     name: input.user.name,
     roles: input.admin ? ["admin"] : [],
-    roleId: input.roleId,
+    ...memberRoleColumns(input.admin ? [] : (ticked?.roleIds ?? (input.roleId ? [input.roleId] : []))),
     status: "active" as const,
     auth: "local" as const,
     lastSeenAt: new Date(),
@@ -84,15 +90,16 @@ export async function addLocalMember(
     .insert(members)
     .values({ orgId: input.orgId, userId: input.user.id, ...values })
     .onConflictDoUpdate({ target: [members.orgId, members.userId], set: { ...values, updatedAt: new Date() } });
+  await clearPendingRoles(db, input.orgId, [input.user.email]);
 }
 
 /** The organizations an account can open, newest membership last. */
 export async function accountOrgs(db: Db, userId: string) {
+  const roleNames = sql<string | null>`(select string_agg(r.name, ', ' order by r.position) from roles r where r.id = ${members.roleId} or r.id = any(${members.extraRoleIds}))`;
   return db
-    .select({ id: orgs.id, name: orgs.name, slug: orgs.slug, logo: orgs.logo, status: members.status, roles: members.roles, roleName: roles.name })
+    .select({ id: orgs.id, name: orgs.name, slug: orgs.slug, logo: orgs.logo, status: members.status, roles: members.roles, roleName: roleNames })
     .from(members)
     .innerJoin(orgs, eq(orgs.id, members.orgId))
-    .leftJoin(roles, eq(roles.id, members.roleId))
     .where(and(eq(members.userId, userId), eq(members.auth, "local"), inArray(members.status, ["active", "blocked"])))
     .orderBy(asc(members.createdAt));
 }

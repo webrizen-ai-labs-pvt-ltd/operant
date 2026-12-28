@@ -20,6 +20,7 @@ const viewers = {
   sam: member("sam"),
   lee: member("lee"),
   newbie: member("newbie"),
+  pat: member("pat"),
 };
 
 const removed: string[] = [];
@@ -117,6 +118,73 @@ describe("organization roles", () => {
     const e = await t.call<{ employee: { id: string } }>("owner", "/employees", { fullName: "New Bie", workEmail: "newbie@globex.test" });
     await t.call("owner", `/employees/${e.json.employee.id}/invite`, { role: hr.id });
     expect((await me("newbie")).json.org.roleName).toBe("HR");
+  });
+});
+
+describe("several roles per person", () => {
+  const roleIds = async (...names: string[]) => {
+    const all = await listRoles();
+    return names.map((n) => all.find((r) => r.name === n)!.id);
+  };
+  type Row = { id: string; userId: string; email: string; roleIds: string[] };
+  const everyone = async () => (await t.call<{ members: Row[]; pending: Row[] }>("owner", "/access")).json;
+  const sam = async () => (await everyone()).members.find((m) => m.userId === "sam")!;
+
+  it("adds the ticked roles' permissions together, and unticking takes them away", async () => {
+    const id = (await sam()).id;
+    expect((await t.call("owner", `/access/${id}`, { roleIds: await roleIds("HR", "Staff") }, "PATCH")).status).toBe(200);
+    let r = await me("sam");
+    expect(r.json.org.roleName).toBe("Staff, HR");
+    expect(r.json.org.permissions.employee).toContain("create"); // from HR
+    expect(r.json.org.permissions.task).toContain("create"); // from Staff
+    expect(r.json.org.permissions.invoice).toBeUndefined();
+    expect((await sam()).roleIds).toEqual(await roleIds("Staff", "HR"));
+    const roles = await listRoles();
+    expect(roles.find((x) => x.name === "HR")!.people).toBeGreaterThan(0);
+
+    await t.call("owner", `/access/${id}`, { roleIds: await roleIds("Staff") }, "PATCH");
+    r = await me("sam");
+    expect(r.json.org.permissions.employee).toEqual(["read"]);
+    expect((await t.call("sam", "/employees", { fullName: "Nope" })).status).toBe(403);
+
+    // Nothing ticked: the default role.
+    await t.call("owner", `/access/${id}`, { roleIds: [] }, "PATCH");
+    expect((await me("sam")).json.org.roleName).toBe("Staff");
+  });
+
+  it("refuses unknown roles, and anyone without settings access", async () => {
+    const id = (await sam()).id;
+    expect((await t.call("owner", `/access/${id}`, { roleIds: ["00000000-0000-7000-8000-000000000000"] }, "PATCH")).status).toBe(422);
+    expect((await t.call("sam", `/access/${id}`, { roleIds: await roleIds("HR") }, "PATCH")).status).toBe(403);
+    expect((await t.call("sam", "/access/pending", { email: "x@globex.test", roleIds: [] }, "PUT")).status).toBe(403);
+  });
+
+  it("forgets a deleted role but keeps the person's others", async () => {
+    const id = (await sam()).id;
+    const temp = (await t.call<{ id: string }>("owner", "/roles", { name: "Temp", permissions: { client: ["read"] } })).json.id;
+    await t.call("owner", `/access/${id}`, { roleIds: [...(await roleIds("HR")), temp] }, "PATCH");
+    await t.call("owner", `/roles/${temp}`, undefined, "DELETE");
+    expect((await sam()).roleIds).toEqual(await roleIds("HR"));
+    expect((await me("sam")).json.org.roleName).toBe("HR");
+    await t.call("owner", `/access/${id}`, { roleIds: [] }, "PATCH");
+  });
+
+  it("applies roles ticked for an email when that person first signs in, invitation or not", async () => {
+    const e = await t.call<{ employee: { id: string } }>("owner", "/employees", { fullName: "Pat", workEmail: "Pat@globex.test" });
+    expect((await everyone()).pending.map((p) => p.email)).toContain("pat@globex.test");
+    expect((await t.call("owner", "/access/pending", { email: "stranger@globex.test", roleIds: [] }, "PUT")).status).toBe(404);
+    expect((await t.call("owner", "/access/pending", { email: "pat@globex.test", roleIds: await roleIds("HR", "Accounts") }, "PUT")).status).toBe(200);
+    // Inviting them afterwards with another role adds it, rather than undoing the ticks.
+    await t.call("owner", `/employees/${e.json.employee.id}/invite`, { role: (await roleIds("Staff"))[0], via: "operant" });
+    expect((await everyone()).pending.find((p) => p.email === "pat@globex.test")!.roleIds).toHaveLength(3);
+
+    const r = await me("pat");
+    expect(r.json.org.permissions.employee).toContain("create");
+    expect(r.json.org.permissions.invoice).toContain("send");
+    expect(r.json.org.permissions.task).toContain("read");
+    const after = await everyone();
+    expect(after.pending.map((p) => p.email)).not.toContain("pat@globex.test");
+    expect(after.members.find((m) => m.userId === "pat")!.roleIds).toHaveLength(3);
   });
 });
 

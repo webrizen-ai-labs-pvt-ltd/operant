@@ -1,6 +1,6 @@
 import { cleanPermissions, isOrgAdminRole, PERMISSIONS } from "@operant/core";
-import { members, roles } from "@operant/db";
-import { and, asc, count, eq, inArray, sql } from "drizzle-orm";
+import { employees, members, orgSettings, pendingRoles, roles } from "@operant/db";
+import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
@@ -8,7 +8,8 @@ import { audit } from "../audit.ts";
 import type { AppEnv } from "../context.ts";
 import { notFound } from "../helpers.ts";
 import { requirePermission } from "../middleware.ts";
-import { ensureOrgRoles } from "../roles.ts";
+import { pickLead, projectLeads } from "../quote-projects.ts";
+import { ensureOrgRoles, memberRoleColumns, orderedRoles, pendingPeople } from "../roles.ts";
 import { orgManagedByOperant } from "../accounts/service.ts";
 import { validate } from "../validate.ts";
 
@@ -49,6 +50,15 @@ async function uniqueKey(db: Db, orgId: string, name: string) {
   for (let i = 2; ; i++) if (!taken.has(`${base}-${i}`)) return `${base}-${i}`;
 }
 
+const roleList = z.array(z.uuid()).max(50);
+
+/** The given roles, once each and in the organization's order; refuses any it doesn't have. */
+async function rolesIn(db: Db, orgId: string, ids: string[]) {
+  const found = await orderedRoles(db, orgId, ids);
+  if (found.length !== new Set(ids).size) throw new HTTPException(422, { message: "One of those roles doesn't exist any more." });
+  return found;
+}
+
 export const roleRoutes = new Hono<AppEnv>()
   /** Every role with how many people have it, plus the permission catalogue for the editor. */
   .get("/roles", async (c) => {
@@ -58,11 +68,12 @@ export const roleRoutes = new Hono<AppEnv>()
     const [rows, holders] = await Promise.all([
       db.select().from(roles).where(eq(roles.orgId, org.id)).orderBy(asc(roles.position), asc(roles.name)),
       db
-        .select({ roleId: sql<string | null>`coalesce(${members.roleId}, (select id from roles where org_id = ${org.id} and is_default limit 1))`, n: count() })
+        .select({ roleId: members.roleId, extra: members.extraRoleIds })
         .from(members)
-        .where(and(eq(members.orgId, org.id), eq(members.status, "active"), sql`not (${members.roles} && array['owner','admin']::text[])`))
-        .groupBy(sql`1`),
+        .where(and(eq(members.orgId, org.id), eq(members.status, "active"), sql`not (${members.roles} && array['owner','admin']::text[])`)),
     ]);
+    // Someone with several roles counts in each; someone with none counts in the default role.
+    const holds = (m: (typeof holders)[number], r: (typeof rows)[number]) => (m.roleId || m.extra.length ? m.roleId === r.id || m.extra.includes(r.id) : r.isDefault);
     return c.json({
       roles: rows.map((r) => ({
         id: r.id,
@@ -70,7 +81,7 @@ export const roleRoutes = new Hono<AppEnv>()
         description: r.description,
         permissions: r.permissions,
         isDefault: r.isDefault,
-        people: Number(holders.find((h) => h.roleId === r.id)?.n ?? 0),
+        people: holders.filter((m) => holds(m, r)).length,
       })),
       catalogue: PERMISSIONS,
     });
@@ -133,12 +144,17 @@ export const roleRoutes = new Hono<AppEnv>()
     const org = c.get("org");
     const role = await roleIn(db, org.id, c.req.param("id"));
     if (role.isDefault) throw new HTTPException(409, { message: "This is the default role. Make another role the default first." });
-    await db.delete(roles).where(eq(roles.id, role.id));
+    await db.transaction(async (tx) => {
+      // The foreign key clears members.role_id; the lists are ours to tidy.
+      await tx.update(members).set({ extraRoleIds: sql`array_remove(${members.extraRoleIds}, ${role.id}::uuid)` }).where(and(eq(members.orgId, org.id), sql`${role.id}::uuid = any(${members.extraRoleIds})`));
+      await tx.update(pendingRoles).set({ roleIds: sql`array_remove(${pendingRoles.roleIds}, ${role.id}::uuid)` }).where(and(eq(pendingRoles.orgId, org.id), sql`${role.id}::uuid = any(${pendingRoles.roleIds})`));
+      await tx.delete(roles).where(eq(roles.id, role.id));
+    });
     await audit(c, "role.deleted", { type: "role", id: role.id }, { name: role.name });
     return c.json({ ok: true });
   })
 
-  /** Everyone in the organization, with their role and whether Operant access is on. */
+  /** Everyone in the organization, with their roles and whether Operant access is on; and emails that haven't joined yet. */
   .get("/access", requirePermission("settings", "manage"), async (c) => {
     const { db } = c.get("deps");
     const org = c.get("org");
@@ -151,6 +167,7 @@ export const roleRoutes = new Hono<AppEnv>()
         image: members.image,
         roles: members.roles,
         roleId: members.roleId,
+        extraRoleIds: members.extraRoleIds,
         status: members.status,
         auth: members.auth,
         lastSeenAt: members.lastSeenAt,
@@ -160,14 +177,42 @@ export const roleRoutes = new Hono<AppEnv>()
       .orderBy(members.name)
       .limit(2000);
     return c.json({
-      members: rows.map((m) => ({ ...m, orgRole: m.roles.includes("owner") ? "owner" : m.roles.includes("admin") ? "admin" : "member" })),
+      members: rows.map(({ roleId, extraRoleIds, ...m }) => ({
+        ...m,
+        /** Empty means the default role. */
+        roleIds: roleId ? [roleId, ...extraRoleIds] : extraRoleIds,
+        orgRole: m.roles.includes("owner") ? "owner" : m.roles.includes("admin") ? "admin" : "member",
+      })),
+      pending: await pendingPeople(db, org.id),
     });
   })
+
+  /** Tick roles for an email that hasn't joined yet; they apply when that person first signs in. */
+  .put(
+    "/access/pending",
+    requirePermission("settings", "manage"),
+    validate("json", z.object({ email: z.email().transform((e) => e.toLowerCase()), roleIds: roleList })),
+    async (c) => {
+      const { db } = c.get("deps");
+      const org = c.get("org");
+      const v = c.req.valid("json");
+      if (!(await pendingPeople(db, org.id)).some((p) => p.email === v.email)) {
+        throw new HTTPException(404, { message: "That email isn't waiting to join. Refresh the page and try again." });
+      }
+      const roleIds = await rolesIn(db, org.id, v.roleIds);
+      await db
+        .insert(pendingRoles)
+        .values({ orgId: org.id, email: v.email, roleIds })
+        .onConflictDoUpdate({ target: [pendingRoles.orgId, pendingRoles.email], set: { roleIds, updatedAt: new Date() } });
+      await audit(c, "member.role_changed", { type: "invitation", id: v.email }, { email: v.email, roleIds });
+      return c.json({ ok: true });
+    },
+  )
 
   .patch(
     "/access/:memberId",
     requirePermission("settings", "manage"),
-    validate("json", z.object({ roleId: z.uuid().nullable().optional(), blocked: z.boolean().optional(), admin: z.boolean().optional() })),
+    validate("json", z.object({ roleIds: roleList.optional(), roleId: z.uuid().nullable().optional(), blocked: z.boolean().optional(), admin: z.boolean().optional() })),
     async (c) => {
       const { db } = c.get("deps");
       const org = c.get("org");
@@ -196,7 +241,9 @@ export const roleRoutes = new Hono<AppEnv>()
             : "Owners and admins can do everything in Operant. Change their organization role in Webrizen.",
         });
       }
-      if (v.roleId) await roleIn(db, org.id, v.roleId);
+      // roleIds: everything they hold. roleId: just that one role.
+      const wanted = v.roleIds ?? (v.roleId !== undefined ? (v.roleId ? [v.roleId] : []) : undefined);
+      const roleIds = wanted && (await rolesIn(db, org.id, wanted));
       if (v.blocked !== undefined) {
         if (self) throw new HTTPException(409, { message: "You can't turn off your own access." });
         if (m.status === "removed") throw new HTTPException(409, { message: "They've left the organization." });
@@ -204,15 +251,49 @@ export const roleRoutes = new Hono<AppEnv>()
       await db
         .update(members)
         .set({
-          ...(v.roleId !== undefined ? { roleId: v.roleId } : {}),
+          ...(roleIds ? memberRoleColumns(roleIds) : {}),
           ...(v.blocked !== undefined ? { status: v.blocked ? ("blocked" as const) : ("active" as const) } : {}),
           ...(v.admin !== undefined ? { roles: v.admin ? ["admin"] : [] } : {}),
           updatedAt: new Date(),
         })
         .where(eq(members.id, m.id));
-      if (v.roleId !== undefined) await audit(c, "member.role_changed", { type: "member", id: m.id }, { email: m.email, roleId: v.roleId });
+      if (roleIds) await audit(c, "member.role_changed", { type: "member", id: m.id }, { email: m.email, roleIds });
       if (v.blocked !== undefined) await audit(c, v.blocked ? "member.blocked" : "member.unblocked", { type: "member", id: m.id }, { email: m.email });
       if (v.admin !== undefined) await audit(c, v.admin ? "member.made_admin" : "member.admin_removed", { type: "member", id: m.id }, { email: m.email });
+      return c.json({ ok: true });
+    },
+  )
+
+  /* ---------------- Project leads: who gets work from accepted quotations ---------------- */
+
+  // Anyone can see the list (and whether it's set up); creating a quotation warns when it's empty.
+  .get("/project-leads", async (c) => {
+    const leads = await projectLeads(c.get("deps").db, c.get("org").id);
+    const next = pickLead(leads);
+    return c.json({ leads: leads.map(({ userId: _, ...l }) => l), next: next ? { employeeId: next.employeeId, name: next.name } : null });
+  })
+
+  .put(
+    "/project-leads",
+    requirePermission("settings", "manage"),
+    validate("json", z.object({ employeeIds: z.array(z.uuid()).max(50, "Up to 50 people") })),
+    async (c) => {
+      const { db } = c.get("deps");
+      const org = c.get("org");
+      const { employeeIds } = c.req.valid("json");
+      if (new Set(employeeIds).size !== employeeIds.length) throw new HTTPException(422, { message: "Someone is on the list twice" });
+      if (employeeIds.length) {
+        const found = await db
+          .select({ id: employees.id })
+          .from(employees)
+          .where(and(eq(employees.orgId, org.id), inArray(employees.id, employeeIds), ne(employees.status, "offboarded")));
+        if (found.length !== employeeIds.length) throw new HTTPException(422, { message: "Pick people who are with the organization" });
+      }
+      await db
+        .insert(orgSettings)
+        .values({ orgId: org.id, projectLeadIds: employeeIds })
+        .onConflictDoUpdate({ target: orgSettings.orgId, set: { projectLeadIds: employeeIds, updatedAt: new Date() } });
+      await audit(c, "settings.project_leads_changed", { type: "org", id: org.id }, { count: employeeIds.length });
       return c.json({ ok: true });
     },
   );

@@ -109,7 +109,20 @@ export interface ChecklistItem {
 }
 
 export interface Home {
-  attention: { kind: "quote" | "documents" | "message" | "invoice"; title: string; detail?: string; path: string }[];
+  /** Quotes waiting for the client's answer and invoices to pay, one row each. */
+  attention: {
+    kind: "quote" | "invoice";
+    title: string;
+    number: string;
+    amount: number;
+    currency: string;
+    /** Valid until (quote) or due (invoice). */
+    dueDate: string | null;
+    overdue: boolean;
+    path: string;
+    /** Invoices: the page to view and pay it. */
+    url: string | null;
+  }[];
   requests: { id: string; label: string; title: string; status: RequestStatus; projectId: string | null; updatedAt: string; unread: number; docsNeeded: number }[];
   projects: { id: string; name: string; status: string; dueDate: string | null; done: number; total: number; unread: number; docsNeeded: number }[];
   due: { count: number; amount: number; currency: string };

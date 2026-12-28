@@ -19,6 +19,7 @@ import { type Context, Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { audit } from "../audit.ts";
+import { startProjectFromQuote } from "../quote-projects.ts";
 import type { AppEnv } from "../context.ts";
 import { forbid, hasPermission, notFound, orgWorkSettings } from "../helpers.ts";
 import { requirePermission } from "../middleware.ts";
@@ -237,13 +238,15 @@ export const financeDocumentRoutes = new Hono<AppEnv>()
 
     if (inv.status !== "draft") {
       // Issued documents are legal records: only the due date and notes can change. Use a credit note for the rest.
-      // The bank account isn't part of the tax record, so it can change too.
-      const allowed = new Set(["dueDate", "notes", "terms", "bankAccountId"]);
+      // The bank account isn't part of the tax record, so it can change too. A sent quote can also be linked to
+      // the project started from it (invoices converted from the quote then carry that project).
+      const allowed = new Set(["dueDate", "notes", "terms", "bankAccountId", ...(inv.kind === "quote" ? ["projectId"] : [])]);
       if (Object.keys(input).some((k) => !allowed.has(k))) {
         throw new HTTPException(409, { message: "This has been issued. Only the due date and notes can change; use a credit note to adjust amounts." });
       }
       const set = { ...input };
       if (input.bankAccountId !== undefined) set.bankAccountId = pickBank(await loadSettings(db, org.id), input.bankAccountId);
+      if (input.projectId) await assertProjectRef(db, org.id, input.projectId);
       await db.update(invoices).set(set).where(eq(invoices.id, inv.id));
       await audit(c, `${inv.kind}.updated`, { type: inv.kind, id: inv.id }, { fields: Object.keys(input) });
       return c.json({ ok: true });
@@ -416,8 +419,20 @@ export const financeDocumentRoutes = new Hono<AppEnv>()
       const { db } = c.get("deps");
       const inv = await loadDoc(c, c.req.param("id"));
       if (inv.kind !== "quote" || inv.status === "draft" || inv.status === "void") throw new HTTPException(409, { message: "Only issued quotes have this status" });
-      await db.update(invoices).set({ status: c.req.valid("json").status }).where(eq(invoices.id, inv.id));
-      return c.json({ ok: true });
+      const { status } = c.req.valid("json");
+      await db.update(invoices).set({ status }).where(eq(invoices.id, inv.id));
+      if (status !== "accepted") return c.json({ ok: true, project: null });
+
+      // Accepted: the work starts. A project is created from the quote, led by the least busy manager.
+      // Accepting stands even if that fails; the project can then be created from the quote by hand.
+      try {
+        const started = await startProjectFromQuote(c.get("deps"), c.get("org").id, inv.id, c.get("viewer")!.userId);
+        if (started?.created) await audit(c, "project.created", { type: "project", id: started.projectId }, { fromQuote: inv.number, lead: started.lead?.name ?? null });
+        return c.json({ ok: true, project: started ? { id: started.projectId, created: started.created, leadName: started.lead?.name ?? null } : null });
+      } catch (err) {
+        console.error("Couldn't start a project from the accepted quote", err);
+        return c.json({ ok: true, project: null });
+      }
     },
   )
 

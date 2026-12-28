@@ -12,7 +12,6 @@ import { ClientsLayout, FinanceLayout } from "./pages/finance/layout.tsx";
 import { FinanceSettingsPage, PaymentsPage, RetainersPage } from "./pages/finance/more.tsx";
 import { FinanceOverviewPage } from "./pages/finance/overview.tsx";
 import { HomePage } from "./pages/home.tsx";
-import { DirectoryPage } from "./pages/people/directory.tsx";
 import { PeopleLayout } from "./pages/people/layout.tsx";
 import { LeavePage } from "./pages/people/leave.tsx";
 import { OnboardingPage } from "./pages/people/onboarding.tsx";
@@ -118,8 +117,10 @@ const rootRoute = createRootRoute({
 const page = <P extends string>(path: P, Component: () => React.ReactNode) =>
   createRoute({ getParentRoute: () => rootRoute, path, component: Component });
 
+/** ?add=true on the People overview opens the Add employee form. */
+const addSearch = (s: Record<string, unknown>): { add?: boolean } => (s.add === true || s.add === "true" ? { add: true } : {});
 const peopleRoute = createRoute({ getParentRoute: () => rootRoute, path: "/people", component: PeopleLayout });
-const peoplePage = <P extends string>(path: P, Component: () => React.ReactNode, validateSearch?: (s: Record<string, unknown>) => object) =>
+const peoplePage = <P extends string>(path: P, Component: () => React.ReactNode, validateSearch?: (s: Record<string, unknown>) => { add?: boolean; tab?: string }) =>
   createRoute({ getParentRoute: () => peopleRoute, path, component: Component, ...(validateSearch ? { validateSearch } : {}) });
 
 /** Every Work page accepts ?task=<id> to open a task in the side panel. */
@@ -149,8 +150,16 @@ const financePage = <P extends string>(
 const routeTree = rootRoute.addChildren([
   page("/", () => <HomePage me={useViewer()} />),
   peopleRoute.addChildren([
-    peoplePage("/", () => <PeopleOverviewPage />),
-    peoplePage("directory", () => <DirectoryPage me={useViewer()} />, (s) => ({ add: s.add === true || s.add === "true" ? true : undefined })),
+    peoplePage("/", () => <PeopleOverviewPage me={useViewer()} />, addSearch),
+    // The directory is a section of the overview; old links and bookmarks still land on it.
+    createRoute({
+      getParentRoute: () => peopleRoute,
+      path: "directory",
+      validateSearch: addSearch,
+      beforeLoad: ({ search }) => {
+        throw redirect({ to: "/people", search, hash: "directory", replace: true });
+      },
+    }),
     peoplePage("org-chart", () => <OrgChartPage />),
     peoplePage("structure", () => <StructurePage me={useViewer()} />),
     peoplePage("leave", () => <LeavePage me={useViewer()} />, (s) => ({ tab: typeof s.tab === "string" ? s.tab : undefined })),

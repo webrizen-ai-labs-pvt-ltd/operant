@@ -1,7 +1,8 @@
+import { can } from "@operant/core";
 import { Button, Checkbox, DateInput, Dialog, DialogContent, Field, Input, Select } from "@operant/ui";
 import { useQuery } from "@tanstack/react-query";
-import { UserPlus } from "lucide-react";
-import { useState } from "react";
+import { Plus, UserPlus } from "lucide-react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, errorText } from "../../lib/api.ts";
 import {
@@ -15,6 +16,8 @@ import {
   useEmployees,
   useOnboardingTemplates,
 } from "../../lib/people.ts";
+import { useViewer } from "../../lib/viewer.ts";
+import { DepartmentDialog } from "./structure.tsx";
 
 type Via = "operant" | "webrizen";
 
@@ -52,6 +55,81 @@ const empty: FormState = {
   birthday: "",
 };
 
+const isEmail = (s: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
+
+/**
+ * Adds a manager while adding someone else. A manager is an employee others report to, so this
+ * creates their profile with the essentials; the rest can be filled in from it later.
+ */
+function NewManagerDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
+  const nameRef = useRef<HTMLInputElement>(null);
+  const [fullName, setFullName] = useState("");
+  const [workEmail, setWorkEmail] = useState("");
+  const [jobTitle, setJobTitle] = useState("");
+  const [errors, setErrors] = useState<{ fullName?: string; workEmail?: string }>({});
+  const save = useApiMutation(
+    () =>
+      api<{ employee: { id: string } }>("employees", {
+        method: "POST",
+        body: JSON.stringify({ fullName: fullName.trim(), workEmail: workEmail.trim() || null, jobTitle: jobTitle.trim() || null }),
+      }),
+    {
+      invalidate: PEOPLE_KEYS,
+      success: "Manager created",
+      onSuccess: (r) => {
+        onCreated(r.employee.id);
+        onClose();
+      },
+    },
+  );
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const next: typeof errors = {};
+    if (!fullName.trim()) next.fullName = "Enter a name";
+    if (workEmail.trim() && !isEmail(workEmail.trim())) next.workEmail = "Enter a valid email";
+    setErrors(next);
+    if (Object.keys(next).length === 0) save.mutate(undefined);
+  };
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent
+        title="New manager"
+        icon={UserPlus}
+        initialFocus={nameRef}
+        description="Adds them to People as an employee, so others can report to them. You can complete their profile and invite them later."
+        footer={
+          <>
+            <Button type="button" variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" form="new-manager-form" variant="primary" disabled={save.isPending}>
+              {save.isPending ? "Creating…" : "Create"}
+            </Button>
+          </>
+        }
+      >
+        <form id="new-manager-form" onSubmit={submit} className="grid gap-4" noValidate>
+          <Field label="Full name" error={errors.fullName}>
+            <Input ref={nameRef} value={fullName} onChange={(e) => (setFullName(e.target.value), setErrors((x) => ({ ...x, fullName: undefined })))} autoFocus maxLength={120} />
+          </Field>
+          <Field label="Work email" error={errors.workEmail}>
+            <Input
+              type="email"
+              value={workEmail}
+              onChange={(e) => (setWorkEmail(e.target.value), setErrors((x) => ({ ...x, workEmail: undefined })))}
+              placeholder="name@company.com"
+            />
+          </Field>
+          <Field label="Job title">
+            <Input value={jobTitle} onChange={(e) => setJobTitle(e.target.value)} placeholder="Engineering manager" maxLength={120} />
+          </Field>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 /** Create or edit an employee. `employee` given = edit mode. */
 export function EmployeeFormDialog({
   open,
@@ -80,6 +158,9 @@ export function EmployeeFormDialog({
     : empty;
   const [form, setForm] = useState<FormState>(initial);
   const [errors, setErrors] = useState<Partial<Record<keyof FormState, string>>>({});
+  const me = useViewer();
+  // Departments and managers can be created without leaving the form, e.g. when setting up a new organization.
+  const [adding, setAdding] = useState<"department" | "manager" | null>(null);
   const { data: depts } = useDepartments();
   const { data: people } = useEmployees();
 
@@ -184,7 +265,7 @@ export function EmployeeFormDialog({
     e.preventDefault();
     const next: typeof errors = {};
     if (!form.fullName.trim()) next.fullName = "Enter a name";
-    if (form.workEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.workEmail)) next.workEmail = "Enter a valid email";
+    if (form.workEmail && !isEmail(form.workEmail)) next.workEmail = "Enter a valid email";
     setErrors(next);
     if (Object.keys(next).length === 0) save.mutate(form);
   };
@@ -219,26 +300,40 @@ export function EmployeeFormDialog({
           <Field label="Job title">
             <Input value={form.jobTitle} onChange={(e) => set("jobTitle", e.target.value)} placeholder="Senior designer" maxLength={120} />
           </Field>
-          <Field label="Department">
-            <Select value={form.departmentId} onChange={(e) => set("departmentId", e.target.value)}>
-              <option value="">No department</option>
-              {depts?.departments.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Manager">
-            <Select value={form.managerId} onChange={(e) => set("managerId", e.target.value)}>
-              <option value="">No manager</option>
-              {managers.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.fullName}
-                </option>
-              ))}
-            </Select>
-          </Field>
+          <div className="space-y-2">
+            <Field label="Department">
+              <Select value={form.departmentId} onChange={(e) => set("departmentId", e.target.value)}>
+                <option value="">No department</option>
+                {depts?.departments.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            {creating && can(me.org.permissions, "department", "manage") ? (
+              <Button type="button" size="sm" onClick={() => setAdding("department")}>
+                <Plus /> Create a new department
+              </Button>
+            ) : null}
+          </div>
+          <div className="space-y-2">
+            <Field label="Manager">
+              <Select value={form.managerId} onChange={(e) => set("managerId", e.target.value)}>
+                <option value="">No manager</option>
+                {managers.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.fullName}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            {creating && can(me.org.permissions, "employee", "create") ? (
+              <Button type="button" size="sm" onClick={() => setAdding("manager")}>
+                <Plus /> Create a new manager
+              </Button>
+            ) : null}
+          </div>
           <Field label="Employment type">
             <Select value={form.employmentType} onChange={(e) => set("employmentType", e.target.value as EmploymentType)}>
               {Object.entries(EMPLOYMENT_LABEL).map(([k, label]) => (
@@ -329,6 +424,9 @@ export function EmployeeFormDialog({
             </fieldset>
           ) : null}
         </form>
+        {/* Outside the form, so submitting one of these never submits the employee. */}
+        {adding === "department" ? <DepartmentDialog open onOpenChange={(o) => !o && setAdding(null)} onCreated={(id) => set("departmentId", id)} /> : null}
+        {adding === "manager" ? <NewManagerDialog onClose={() => setAdding(null)} onCreated={(id) => set("managerId", id)} /> : null}
       </DialogContent>
     </Dialog>
   );

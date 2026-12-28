@@ -332,6 +332,7 @@ export function DialogContent({
   footer,
   icon,
   iconColor = "brand",
+  initialFocus,
 }: {
   title: ReactNode;
   description?: ReactNode;
@@ -340,6 +341,11 @@ export function DialogContent({
   footer?: ReactNode;
   icon?: FC<{ className?: string }>;
   iconColor?: IconColor;
+  /**
+   * The field to start in. Needed for a dialog opened from another dialog, where `autoFocus` runs while
+   * the first dialog still holds the focus and loses it again.
+   */
+  initialFocus?: { readonly current: HTMLElement | null };
 }) {
   const [host, setHost] = useState<HTMLElement | null>(null);
   return (
@@ -347,6 +353,11 @@ export function DialogContent({
       <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-overlay/70 backdrop-blur-[6px] data-[state=open]:animate-in data-[state=open]:fade-in data-[state=closed]:animate-out data-[state=closed]:fade-out" />
       <DialogPrimitive.Content
         ref={setHost}
+        onOpenAutoFocus={(e) => {
+          if (!initialFocus?.current) return;
+          e.preventDefault();
+          initialFocus.current.focus();
+        }}
         className={cn(
           "fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100dvh-32px)] w-[min(520px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl bg-primary shadow-xl outline-hidden",
           "data-[state=open]:animate-in data-[state=open]:fade-in data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out data-[state=closed]:zoom-out-95",

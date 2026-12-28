@@ -171,7 +171,7 @@ export const ARTICLES: HelpArticle[] = [
                 In <Go to="/settings">Settings → Organization</Go>, turn off any areas you don't need, set your working days, and rename terms if your business uses different words (for example "Engagement" instead of "Project").
               </Step>
               <Step title="Bring in your team">
-                Open <Go to="/people/directory">People → Directory</Go>. <Ui>Import from Webrizen</Ui> adds everyone already in your organization. For anyone new, use <Ui>Add employee</Ui> with their work email, then <Ui>Invite to Operant</Ui> on their profile so they can sign in. Set each person's manager and department.
+                Open <Go to="/people">People → Overview</Go>. <Ui>Import from Webrizen</Ui> adds everyone already in your organization. For anyone new, use <Ui>Add employee</Ui> with their work email, then <Ui>Invite to Operant</Ui> on their profile so they can sign in. Set each person's manager and department.
               </Step>
               <Step title="Set up leave">
                 In <Go to="/people/leave">People → Leave</Go>, open <Ui>Types and holidays</Ui> to add your leave types and this year's holidays.
@@ -230,7 +230,7 @@ export const ARTICLES: HelpArticle[] = [
         body: (
           <>
             <P>
-              <Go to="/people/directory">Directory</Go> lists everyone in the organization. Click a person to see their profile: job title, department, manager, contact details, leave balance and documents.
+              The directory, on <Go to="/people">People → Overview</Go>, lists everyone in the organization. Click a person to see their profile: job title, department, manager, contact details, leave balance and documents.
             </P>
             <List>
               <li>
@@ -706,7 +706,7 @@ export const ARTICLES: HelpArticle[] = [
         keywords: "invite member remove user add webrizen",
         body: (
           <P>
-            The easiest way: add them in the Directory with their work email, then click <Ui>Invite to Operant</Ui> on their profile and pick a role. Webrizen emails them; once they accept, they can sign in. You can also invite people from your Webrizen account (accounts.webrizen.com). Either way there's no Operant password: they sign in with their Webrizen account. When you remove someone in Webrizen, they lose access to Operant straight away.
+            The easiest way: add them under People → Overview with their work email, then click <Ui>Invite to Operant</Ui> on their profile and pick a role. Webrizen emails them; once they accept, they can sign in. You can also invite people from your Webrizen account (accounts.webrizen.com). Either way there's no Operant password: they sign in with their Webrizen account. When you remove someone in Webrizen, they lose access to Operant straight away.
           </P>
         ),
       },
@@ -716,7 +716,9 @@ export const ARTICLES: HelpArticle[] = [
         keywords: "permission role owner admin manager member accountant",
         body: (
           <>
-            <P>Roles are made of permissions, so you can adjust them in Webrizen. The usual ones:</P>
+            <P>
+              Under <Go to="/settings/roles">Settings → Roles &amp; access</Go>, <Ui>Emails and roles</Ui> lists everyone's email. Tick one or more roles for an email and save: whoever signs in with it sees the sections those roles include. You can tick roles before someone has joined. Each role is made of permissions you can change. The usual ones:
+            </P>
             <List>
               <li>
                 <span className="font-semibold text-primary">Owner and Admin</span>: everything, including settings and the audit log.
@@ -725,10 +727,13 @@ export const ARTICLES: HelpArticle[] = [
                 <span className="font-semibold text-primary">Manager</span>: runs projects and tasks, approves leave, handles client requests.
               </li>
               <li>
-                <span className="font-semibold text-primary">Accountant</span>: clients, quotes, invoices and payments.
+                <span className="font-semibold text-primary">Accounts</span>: clients, quotes, invoices and payments.
               </li>
               <li>
-                <span className="font-semibold text-primary">Member</span>: their own tasks, projects they're on, chat and leave requests.
+                <span className="font-semibold text-primary">HR</span>: the whole People section: directory, departments, onboarding and leave.
+              </li>
+              <li>
+                <span className="font-semibold text-primary">Staff</span>: their own tasks, projects they're on, chat and leave requests.
               </li>
             </List>
             <Tip tone="note">If someone can't see a page or a button, they're missing the permission for it, or that area is switched off for the organization.</Tip>

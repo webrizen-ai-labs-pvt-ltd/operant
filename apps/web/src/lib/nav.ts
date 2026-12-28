@@ -18,11 +18,20 @@ import {
 export interface NavChild {
   to: string;
   label: string;
-  /** Only this exact path is active (overview pages). */
+  /** Pages under this path don't count as this one (overview pages). */
   exact?: boolean;
   /** Extra paths that also belong to this page (detail views). */
   also?: (pathname: string) => boolean;
+  /** Only shown to people this returns true for. */
+  allowed?: (perms: PermissionSet) => boolean;
 }
+
+/**
+ * Looks after the team's records (HR): adds, edits or offboards people, or sets up departments.
+ * They get the whole People section; everyone else just gets Leave, if their role includes it.
+ */
+export const managesPeople = (p: PermissionSet) =>
+  can(p, "employee", "create") || can(p, "employee", "update") || can(p, "employee", "archive") || can(p, "department", "manage");
 
 export interface NavItem {
   to: string;
@@ -39,10 +48,13 @@ export interface NavItem {
   children?: NavChild[];
 }
 
-/** The main items this person sees: enabled pillars and the permissions they hold. */
+/** The main items (and pages under them) this person sees: enabled pillars and the permissions their roles give. */
 export function visibleNav(items: NavItem[], me: { settings: { enabledPillars: readonly string[] }; org: { permissions: PermissionSet } }) {
   const enabled = new Set(me.settings.enabledPillars);
-  return items.filter((n) => (!n.pillar || enabled.has(n.pillar)) && (!n.allowed || n.allowed(me.org.permissions)));
+  const may = (n: { allowed?: (perms: PermissionSet) => boolean }) => !n.allowed || n.allowed(me.org.permissions);
+  return items
+    .filter((n) => (!n.pillar || enabled.has(n.pillar)) && may(n))
+    .map((n) => (n.children ? { ...n, children: n.children.filter(may) } : n));
 }
 
 const uuid = /^[0-9a-f-]{36}$/;
@@ -57,15 +69,17 @@ export const MAIN_NAV: NavItem[] = [
     tone: "text-people",
     color: "var(--people)",
     hint: "Directory, departments, leave",
+    allowed: (p) => managesPeople(p) || can(p, "leave", "read"),
     children: [
-      { to: "/people", label: "Overview", exact: true },
-      { to: "/people/directory", label: "Directory", also: (p) => p.startsWith("/people/") && uuid.test(p.slice(8)) },
-      { to: "/people/org-chart", label: "Org chart" },
-      { to: "/people/structure", label: "Departments and teams" },
-      { to: "/people/leave", label: "Leave" },
-      { to: "/people/onboarding", label: "Onboarding" },
+      { to: "/people", label: "Overview", exact: true, also: (p) => p.startsWith("/people/") && uuid.test(p.slice(8)), allowed: managesPeople },
+      { to: "/people/org-chart", label: "Org chart", allowed: managesPeople },
+      { to: "/people/structure", label: "Departments and teams", allowed: managesPeople },
+      { to: "/people/leave", label: "Leave", allowed: (p) => can(p, "leave", "read") },
+      { to: "/people/onboarding", label: "Onboarding", allowed: managesPeople },
     ],
   },
+  // Clients aren't only a finance thing: projects, client requests and the portal hang off them too.
+  { to: "/clients", label: "Clients", icon: Handshake, color: "var(--finance)", hint: "Companies you work for", allowed: (p) => can(p, "client", "read") },
   {
     to: "/work",
     label: "Work",
@@ -74,6 +88,7 @@ export const MAIN_NAV: NavItem[] = [
     tone: "text-work",
     color: "var(--work)",
     hint: "Projects, tasks, milestones",
+    allowed: (p) => can(p, "project", "read") || can(p, "task", "read"),
     children: [
       { to: "/work", label: "My work", exact: true },
       { to: "/work/projects", label: "Projects" },
@@ -82,9 +97,7 @@ export const MAIN_NAV: NavItem[] = [
       { to: "/work/workload", label: "Workload" },
     ],
   },
-  { to: "/collab", label: "Collaboration", icon: MessagesSquare, pillar: "collab", tone: "text-collab", color: "var(--collab)", hint: "Threads, channels, decisions" },
-  // Clients aren't only a finance thing: projects, client requests and the portal hang off them too.
-  { to: "/clients", label: "Clients", icon: Handshake, color: "var(--finance)", hint: "Companies you work for", allowed: (p) => can(p, "client", "read") },
+  { to: "/collab", label: "Collaboration", icon: MessagesSquare, pillar: "collab", tone: "text-collab", color: "var(--collab)", hint: "Threads, channels, decisions", allowed: (p) => can(p, "channel", "read") },
   {
     to: "/finance",
     label: "Finance",
@@ -93,6 +106,7 @@ export const MAIN_NAV: NavItem[] = [
     tone: "text-finance",
     color: "var(--finance)",
     hint: "Invoices, quotes, payments",
+    allowed: (p) => can(p, "invoice", "read") || can(p, "payment", "read"),
     children: [
       { to: "/finance", label: "Overview", exact: true },
       { to: "/finance/invoices", label: "Invoices", also: (p) => p.startsWith("/finance/new") },
@@ -131,7 +145,7 @@ export const SETTINGS_NAV: NavItem = {
 };
 
 export function isChildActive(pathname: string, c: NavChild) {
-  return c.exact ? pathname === c.to : pathname === c.to || pathname.startsWith(`${c.to}/`) || Boolean(c.also?.(pathname));
+  return pathname === c.to || (!c.exact && pathname.startsWith(`${c.to}/`)) || Boolean(c.also?.(pathname));
 }
 
 export function isItemActive(pathname: string, item: NavItem) {

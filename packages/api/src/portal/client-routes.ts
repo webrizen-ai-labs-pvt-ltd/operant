@@ -37,6 +37,7 @@ import { nextSequence } from "../helpers.ts";
 import { randomToken, sha256Hex } from "../secrets.ts";
 import { validate } from "../validate.ts";
 import { conversation, documentChecklist, markSeen, notifyStaff, priceLabel, REQUEST_LABEL, type Scope, staffCards, staffRecipients } from "./shared.ts";
+import { startProjectFromQuote } from "../quote-projects.ts";
 
 /*
  * Client portal API. Clients sign in per organization with a one-time email code;
@@ -405,6 +406,10 @@ export const portalClientRoutes = new Hono<AppEnv>()
         unread: sql<number>`(select count(*) from portal_messages m where m.request_id = ${serviceRequests.id} and m.author_kind <> 'client' and m.seen_by_client_at is null)`.mapWith(Number),
         docsNeeded: sql<number>`(select count(*) from client_documents d where d.request_id = ${serviceRequests.id} and d.project_id is null and d.status in ('requested','rejected'))`.mapWith(Number),
         quoteStatus: invoices.status,
+        quoteNumber: invoices.number,
+        quoteTotal: invoices.total,
+        quoteCurrency: invoices.currency,
+        quoteValidUntil: invoices.dueDate,
       })
       .from(serviceRequests)
       .leftJoin(invoices, eq(invoices.id, serviceRequests.quoteId))
@@ -434,22 +439,51 @@ export const portalClientRoutes = new Hono<AppEnv>()
           .where(and(eq(invoices.orgId, org.id), eq(invoices.clientId, u.clientId), eq(invoices.kind, "invoice"), inArray(invoices.status, ["sent", "partially_paid"])))
       : [];
 
-    // What needs the client: documents to upload, quotes to answer, invoices to pay, replies to read.
-    const attention: { kind: string; title: string; detail?: string; path: string }[] = [];
-    for (const r of reqs) {
-      if (r.status === "quoted" && r.quoteStatus === "sent") attention.push({ kind: "quote", title: `Review the quote for ${r.title}`, path: `/requests/${r.id}` });
-      if (r.docsNeeded && !r.projectId) attention.push({ kind: "documents", title: `${r.docsNeeded} document${r.docsNeeded === 1 ? "" : "s"} needed for ${r.title}`, path: `/requests/${r.id}` });
-      if (r.unread && !r.projectId) attention.push({ kind: "message", title: `New message about ${r.title}`, path: `/requests/${r.id}` });
-    }
-    for (const p of projs) {
-      if (p.docsNeeded) attention.push({ kind: "documents", title: `${p.docsNeeded} document${p.docsNeeded === 1 ? "" : "s"} needed for ${p.name}`, path: `/projects/${p.id}` });
-      if (p.unread) attention.push({ kind: "message", title: `New message on ${p.name}`, path: `/projects/${p.id}` });
-    }
-    if (due[0]?.n) attention.push({ kind: "invoice", title: `${due[0].n} invoice${due[0].n === 1 ? "" : "s"} to pay`, detail: String(due[0].amount), path: "/billing" });
+    const openInvoices = u.clientId
+      ? await db
+          .select({ id: invoices.id, number: invoices.number, total: invoices.total, amountPaid: invoices.amountPaid, currency: invoices.currency, dueDate: effectiveDueDate })
+          .from(invoices)
+          .where(and(eq(invoices.orgId, org.id), eq(invoices.clientId, u.clientId), eq(invoices.kind, "invoice"), inArray(invoices.status, ["sent", "partially_paid"])))
+          .orderBy(asc(effectiveDueDate))
+          .limit(20)
+      : [];
+
+    // What's waiting on the client: quotes to answer and invoices to pay, one row each.
+    // Documents to upload and unread replies show on the request and project rows instead.
+    const today = new Date().toISOString().slice(0, 10);
+    const base = c.get("deps").appUrl.replace(/\/$/, "");
+    const quotes = reqs
+      .filter((r) => r.status === "quoted" && r.quoteStatus === "sent")
+      .map((r) => ({
+        kind: "quote" as const,
+        title: r.title,
+        number: r.quoteNumber!,
+        amount: r.quoteTotal!,
+        currency: r.quoteCurrency ?? "INR",
+        dueDate: r.quoteValidUntil,
+        overdue: false,
+        path: `/requests/${r.id}`,
+        url: null as string | null,
+      }));
+    const bills = await Promise.all(
+      openInvoices.map(async (i) => ({
+        kind: "invoice" as const,
+        title: `Invoice ${i.number}`,
+        number: i.number,
+        amount: i.total - i.amountPaid,
+        currency: i.currency,
+        dueDate: i.dueDate,
+        overdue: !!i.dueDate && i.dueDate < today,
+        path: "/billing",
+        url: `${base}/i/${await linkToken(c.get("deps"), i.id)}`,
+      })),
+    );
+    // Overdue invoices first, then quotes, then invoices by due date.
+    const attention = [...bills.filter((b) => b.overdue), ...quotes, ...bills.filter((b) => !b.overdue)];
 
     return c.json({
       attention,
-      requests: reqs.map(({ quoteStatus: _, ...r }) => ({ ...r, label: REQUEST_LABEL(r.number) })),
+      requests: reqs.map(({ quoteStatus: _s, quoteNumber: _n, quoteTotal: _t, quoteCurrency: _c, quoteValidUntil: _v, ...r }) => ({ ...r, label: REQUEST_LABEL(r.number) })),
       projects: projs,
       due: due[0] ? { count: due[0].n, amount: due[0].amount, currency: due[0].currency ?? "INR" } : { count: 0, amount: 0, currency: "INR" },
     });
@@ -602,6 +636,15 @@ export const portalClientRoutes = new Hono<AppEnv>()
       { type: "portal.quote", title: `Quote ${quote.number} ${decision === "accept" ? "accepted" : "declined"}`, body: `${REQUEST_LABEL(r.number)}: ${r.title}`, link: `/work/requests/${r.id}` },
       { email: decision === "accept" },
     );
+    // Accepted: the work starts on a project led by the least busy manager (the request moves onto it).
+    // Accepting stands even if that fails; the team can still start the project from the request.
+    if (decision === "accept") {
+      try {
+        await startProjectFromQuote(deps, r.orgId, quote.id, "system");
+      } catch (err) {
+        console.error("Couldn't start a project from the accepted quote", err);
+      }
+    }
     return c.json({ ok: true });
   })
 

@@ -390,3 +390,34 @@ describe("bank accounts", () => {
     expect((await bankOn(plain)).seller.bank).toMatchObject({ label: "HDFC current" });
   });
 });
+
+describe("deleting clients", () => {
+  it("is for owners and admins unless a role allows it, and not for Webrizen sign-ins, whose password Operant never sees", async () => {
+    expect((await t.call("ace", `/clients/${client.mumbai}/delete`, { password: "x" })).status).toBe(403);
+    expect((await t.call("ace", `/clients/${client.mumbai}/deletion`)).status).toBe(403);
+    const res = await t.call<{ error: string }>("fia", `/clients/${client.mumbai}/delete`, { password: "x" });
+    expect(res.status).toBe(403);
+    expect(res.json.error).toContain("Webrizen");
+    expect((await t.call("gus", `/clients/${client.mumbai}/deletion`)).status).toBe(404);
+  });
+});
+
+describe("projects from quotes", () => {
+  it("links a sent quote to the project started from it, and the converted invoice carries it", async () => {
+    const project = (await t.call<{ project: { id: string } }>("fia", "/projects", { name: "Website build", clientId: client.mumbai })).json.project.id;
+    const quote = await create(client.mumbai!, [line(1000)], "quote");
+    await t.call("fia", `/finance/documents/${quote}/issue`, { email: false });
+    await t.call("fia", `/finance/documents/${quote}/quote-status`, { status: "accepted" });
+
+    expect((await t.call("fia", `/finance/documents/${quote}`, { projectId: "00000000-0000-7000-8000-000000000000" }, "PATCH")).status).toBe(422);
+    expect((await t.call("fia", `/finance/documents/${quote}`, { projectId: project }, "PATCH")).status).toBe(200);
+    expect((await t.call<{ project: { id: string } | null }>("fia", `/finance/documents/${quote}`)).json.project?.id).toBe(project);
+
+    const invoice = (await t.call<{ document: { id: string } }>("fia", `/finance/documents/${quote}/copy`, { as: "invoice" })).json.document.id;
+    expect((await t.call<{ project: { id: string } | null }>("fia", `/finance/documents/${invoice}`)).json.project?.id).toBe(project);
+
+    // Issued invoices still can't be re-pointed at another project.
+    await t.call("fia", `/finance/documents/${invoice}/issue`, { email: false });
+    expect((await t.call("fia", `/finance/documents/${invoice}`, { projectId: null }, "PATCH")).status).toBe(409);
+  });
+});

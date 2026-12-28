@@ -1,15 +1,13 @@
 import { can } from "@operant/core";
 import { Avatar, Badge, Button, Card, cn, EmptyState, Input, Segmented, Select } from "@operant/ui";
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { Download, LayoutGrid, List, Search, UserPlus, Users } from "lucide-react";
-import { useDeferredValue, useState } from "react";
+import { Link, useNavigate, useRouterState, useSearch } from "@tanstack/react-router";
+import { Download, LayoutGrid, List, Network, Search, Users } from "lucide-react";
+import { useDeferredValue, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { PageHeader } from "../../components/app-shell.tsx";
 import { api, type Me } from "../../lib/api.ts";
 import { EMPLOYMENT_LABEL, type Employee, PEOPLE_KEYS, useApiMutation, useDepartments, useEmployees } from "../../lib/people.ts";
 import { SignInBadge } from "./invite.tsx";
 import { EmployeeFormDialog } from "./employee-form.tsx";
-import { PageBody } from "./layout.tsx";
 
 export function StatusBadge({ status }: { status: Employee["status"] }) {
   if (status === "onboarding") return <Badge tone="finance">Onboarding</Badge>;
@@ -17,13 +15,16 @@ export function StatusBadge({ status }: { status: Employee["status"] }) {
   return null;
 }
 
-export function DirectoryPage({ me }: { me: Me }) {
+/**
+ * Everyone in the organization, with search and filters: a section of the People overview.
+ * ?add=true opens the Add employee form, so any link or button can.
+ */
+export function DirectorySection({ me }: { me: Me }) {
   const search = useSearch({ strict: false }) as { add?: boolean };
   const navigate = useNavigate();
   const [q, setQ] = useState("");
   const [departmentId, setDepartmentId] = useState("");
   const [status, setStatus] = useState("current");
-  const [adding, setAdding] = useState(Boolean(search.add));
   const [view, setViewState] = useState<"cards" | "list">(() => {
     try {
       return localStorage.getItem("directory-view") === "list" ? "list" : "cards";
@@ -43,6 +44,17 @@ export function DirectoryPage({ me }: { me: Me }) {
   const canCreate = can(me.org.permissions, "employee", "create");
   const employees = data?.employees ?? [];
 
+  // Links to #directory land here, once: wait for the list, as the page is too short to scroll before that.
+  const sectionRef = useRef<HTMLElement>(null);
+  const linked = useRouterState({ select: (s) => s.location.hash === "directory" });
+  const loaded = Boolean(data);
+  const jumped = useRef(false);
+  useEffect(() => {
+    if (!linked || !loaded || jumped.current) return;
+    jumped.current = true;
+    sectionRef.current?.scrollIntoView();
+  }, [linked, loaded]);
+
   const importMembers = useApiMutation(() => api<{ created: number }>("employees/import-members", { method: "POST" }), {
     invalidate: PEOPLE_KEYS,
     onSuccess: (r) => {
@@ -51,25 +63,31 @@ export function DirectoryPage({ me }: { me: Me }) {
   });
 
   return (
-    <PageBody>
-      <PageHeader
-        title="Directory"
-        description={`${employees.length} ${employees.length === 1 ? "person" : "people"}${departmentId ? ` in ${depts?.departments.find((d) => d.id === departmentId)?.name ?? "this department"}` : ""}. Click anyone to see their profile.`}
-        actions={
-          canCreate ? (
-            <>
-              <Button onClick={() => importMembers.mutate(undefined)} disabled={importMembers.isPending}>
-                <Download /> Import from Webrizen
-              </Button>
-              <Button variant="primary" onClick={() => setAdding(true)}>
-                <UserPlus /> Add employee
-              </Button>
-            </>
-          ) : null
-        }
-      />
+    <section ref={sectionRef} id="directory" aria-labelledby="directory-heading" className="scroll-mt-6 space-y-5 pt-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 id="directory-heading" className="text-xl font-bold">
+            Directory
+          </h2>
+          <p className="mt-1 text-sm text-tertiary">
+            {`${employees.length} ${employees.length === 1 ? "person" : "people"}${departmentId ? ` in ${depts?.departments.find((d) => d.id === departmentId)?.name ?? "this department"}` : ""}. Click anyone to see their profile.`}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-3">
+          <Button asChild>
+            <Link to="/people/org-chart">
+              <Network /> Organisation chart
+            </Link>
+          </Button>
+          {canCreate ? (
+            <Button onClick={() => importMembers.mutate(undefined)} disabled={importMembers.isPending}>
+              <Download /> Import from Webrizen
+            </Button>
+          ) : null}
+        </div>
+      </div>
 
-      <div className="rise rise-1 space-y-3">
+      <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-3">
           <div className="relative w-full sm:w-80">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-tertiary" />
@@ -117,7 +135,7 @@ export function DirectoryPage({ me }: { me: Me }) {
         ) : null}
       </div>
 
-      <Card className={cn("rise rise-2", view === "cards" && employees.length > 0 && "border-0 bg-transparent shadow-none")}>
+      <Card className={cn(view === "cards" && employees.length > 0 && "border-0 bg-transparent shadow-none")}>
         {!isLoading && employees.length === 0 ? (
           <EmptyState
             icon={<Users />}
@@ -218,14 +236,13 @@ export function DirectoryPage({ me }: { me: Me }) {
 
       {canCreate ? (
         <EmployeeFormDialog
-          open={adding}
+          open={Boolean(search.add)}
           onOpenChange={(o) => {
-            setAdding(o);
-            if (!o && search.add) navigate({ to: "/people/directory", search: {}, replace: true });
+            if (!o) navigate({ to: "/people", search: {}, replace: true, resetScroll: false });
           }}
           onSaved={(id) => navigate({ to: "/people/$id", params: { id } })}
         />
       ) : null}
-    </PageBody>
+    </section>
   );
 }

@@ -7,6 +7,7 @@ import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { api } from "../../lib/api.ts";
 import { useCrumb } from "../../lib/breadcrumbs.ts";
+import { managesPeople } from "../../lib/nav.ts";
 import { useViewer } from "../../lib/viewer.ts";
 import { InviteDialog, SignInBadge } from "./invite.tsx";
 import {
@@ -215,9 +216,11 @@ export function ProfilePage() {
 
   return (
     <PageBody>
-      <Link to="/people/directory" className="inline-flex items-center gap-1 text-sm text-tertiary hover:text-primary">
-        <ArrowLeft className="size-4" /> Directory
-      </Link>
+      {managesPeople(me.org.permissions) ? (
+        <Link to="/people" hash="directory" className="inline-flex items-center gap-1 text-sm text-tertiary hover:text-primary">
+          <ArrowLeft className="size-4" /> Directory
+        </Link>
+      ) : null}
 
       <Card className="relative overflow-hidden">
         <div

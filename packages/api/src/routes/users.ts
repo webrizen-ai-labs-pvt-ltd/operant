@@ -1,5 +1,6 @@
 import { isOrgAdminRole } from "@operant/core";
 import { invitations, localSessions, localUsers, members, roles } from "@operant/db";
+import { addToPendingRoles } from "../roles.ts";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
@@ -102,6 +103,7 @@ export const userRoutes = new Hono<AppEnv>()
         admin: v.admin,
         inviter: { id: viewer.userId, name: viewer.name },
       });
+      await addToPendingRoles(deps.db, org.id, v.email, roleId);
       await audit(c, "member.invited", { type: "invitation", id: result.id }, { email: v.email, admin: v.admin, roleId });
       return c.json({ id: result.id, link: result.link, expiresAt: result.expiresAt, emailed: result.mail.sent }, 201);
     },

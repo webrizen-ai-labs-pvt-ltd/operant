@@ -1,6 +1,6 @@
-import { Avatar, Card, cn, Em, EmptyState } from "@operant/ui";
+import { Avatar, Button, Card, cn, Em, EmptyState } from "@operant/ui";
 import { Link } from "@tanstack/react-router";
-import { ChevronDown, Network } from "lucide-react";
+import { ChevronDown, LayoutDashboard, Network, UsersRound } from "lucide-react";
 import { useMemo, useState } from "react";
 import { PageHeader } from "../../components/app-shell.tsx";
 import { plural, useOrgChart } from "../../lib/people.ts";
@@ -104,18 +104,35 @@ export function OrgChartPage() {
 
   return (
     <PageBody className="max-w-none">
-      <PageHeader
-        title="Org chart"
-        description={
-          data && roots.length ? (
+      {/* The summary sits under the heading, not beside the buttons, so they stay level with the title. */}
+      <div className="space-y-1.5">
+        <PageHeader
+          title="Org chart"
+          actions={
+            <>
+              <Button asChild>
+                <Link to="/people/structure">
+                  <UsersRound /> Departments and teams
+                </Link>
+              </Button>
+              <Button asChild>
+                <Link to="/people">
+                  <LayoutDashboard /> Get Detailed Overview
+                </Link>
+              </Button>
+            </>
+          }
+        />
+        <p className="rise text-md text-tertiary">
+          {data && roots.length ? (
             <>
               <Em tone="var(--people)">{plural(stats.levels, "level")}</Em>, <Em>{plural(stats.managers, "manager")}</Em>, about <Em>{stats.span.toFixed(1)}</Em> direct reports each. Set managers on each profile.
             </>
           ) : (
             "Who reports to whom. Set managers on each profile."
-          )
-        }
-      />
+          )}
+        </p>
+      </div>
       {depts.size ? (
         <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-tertiary">
           {[...depts].map(([name, color]) => (

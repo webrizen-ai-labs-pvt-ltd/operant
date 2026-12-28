@@ -1,7 +1,8 @@
 import { can } from "@operant/core";
 import { Avatar, Button, Card, CheckboxBase, Dialog, DialogContent, Em, EmptyState, Field, Input, Select, Textarea } from "@operant/ui";
-import { Building2, Pencil, Plus, Trash2, UsersRound } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { Building2, LayoutDashboard, Pencil, Plus, Trash2, UsersRound } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
 import { PageHeader } from "../../components/app-shell.tsx";
 import { api, type Me } from "../../lib/api.ts";
 import { type Department, PEOPLE_KEYS, type Team, useApiMutation, useDepartments, useEmployees, useTeams } from "../../lib/people.ts";
@@ -9,9 +10,21 @@ import { PageBody } from "./layout.tsx";
 
 const SWATCHES = ["#2e8b6e", "#ff5a1f", "#c8a24a", "#4c6e9e", "#9b5de5", "#d7263d", "#0ea5a4", "#8a8178"];
 
-function DepartmentDialog({ open, onOpenChange, dept }: { open: boolean; onOpenChange: (o: boolean) => void; dept?: Department }) {
+export function DepartmentDialog({
+  open,
+  onOpenChange,
+  dept,
+  onCreated,
+}: {
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  dept?: Department;
+  /** Runs after a new department is created and the lists are refreshed (e.g. to select it in a form). */
+  onCreated?: (id: string) => void;
+}) {
   const { data: depts } = useDepartments();
   const { data: people } = useEmployees();
+  const nameRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(dept?.name ?? "");
   const [description, setDescription] = useState(dept?.description ?? "");
   const [parentId, setParentId] = useState(dept?.parentId ?? "");
@@ -22,9 +35,18 @@ function DepartmentDialog({ open, onOpenChange, dept }: { open: boolean; onOpenC
   const save = useApiMutation(
     () => {
       const body = JSON.stringify({ name, description: description || null, parentId: parentId || null, headEmployeeId: headEmployeeId || null, color });
-      return dept ? api(`departments/${dept.id}`, { method: "PATCH", body }) : api("departments", { method: "POST", body });
+      return dept
+        ? api<{ department?: { id: string } }>(`departments/${dept.id}`, { method: "PATCH", body })
+        : api<{ department?: { id: string } }>("departments", { method: "POST", body });
     },
-    { invalidate: PEOPLE_KEYS, success: dept ? "Department updated" : "Department created", onSuccess: () => onOpenChange(false) },
+    {
+      invalidate: PEOPLE_KEYS,
+      success: dept ? "Department updated" : "Department created",
+      onSuccess: (r) => {
+        if (!dept && r.department) onCreated?.(r.department.id);
+        onOpenChange(false);
+      },
+    },
   );
 
   return (
@@ -32,6 +54,7 @@ function DepartmentDialog({ open, onOpenChange, dept }: { open: boolean; onOpenC
       <DialogContent
         title={dept ? "Edit department" : "New department"}
         icon={Building2}
+        initialFocus={nameRef}
         footer={
           <>
             <Button variant="ghost" onClick={() => onOpenChange(false)}>
@@ -49,7 +72,7 @@ function DepartmentDialog({ open, onOpenChange, dept }: { open: boolean; onOpenC
       >
         <div className="grid gap-4">
           <Field label="Name" error={error}>
-            <Input value={name} onChange={(e) => (setName(e.target.value), setError(null))} placeholder="Engineering" autoFocus maxLength={80} />
+            <Input ref={nameRef} value={name} onChange={(e) => (setName(e.target.value), setError(null))} placeholder="Engineering" autoFocus maxLength={80} />
           </Field>
           <Field label="Description">
             <Textarea value={description} onChange={(e) => setDescription(e.target.value)} maxLength={500} />
@@ -301,30 +324,40 @@ export function StructurePage({ me }: { me: Me }) {
 
   return (
     <PageBody>
-      <PageHeader
-        title="Departments and teams"
-        description={
-          list.length || teams.length ? (
+      {/* The summary sits under the heading, not beside the buttons, so they stay level with the title. */}
+      <div className="space-y-1.5">
+        <PageHeader
+          title="Departments and teams"
+          actions={
+            <>
+              <Button asChild>
+                <Link to="/people">
+                  <LayoutDashboard /> Get Detailed Overview
+                </Link>
+              </Button>
+              {canManage ? (
+                <>
+                  <Button variant="secondary" onClick={() => setTeamDialog({ open: true })}>
+                    <UsersRound /> New team
+                  </Button>
+                  <Button variant="primary" onClick={() => setDeptDialog({ open: true })}>
+                    <Plus /> New department
+                  </Button>
+                </>
+              ) : null}
+            </>
+          }
+        />
+        <p className="rise text-md text-tertiary">
+          {list.length || teams.length ? (
             <>
               <Em tone="var(--people)">{list.length} departments</Em> group people by function. <Em>{teams.length} teams</Em> mix people across them.
             </>
           ) : (
             "How your organization is structured."
-          )
-        }
-        actions={
-          canManage ? (
-            <>
-              <Button variant="secondary" onClick={() => setTeamDialog({ open: true })}>
-                <UsersRound /> New team
-              </Button>
-              <Button variant="primary" onClick={() => setDeptDialog({ open: true })}>
-                <Plus /> New department
-              </Button>
-            </>
-          ) : null
-        }
-      />
+          )}
+        </p>
+      </div>
 
       <section className="rise rise-1 space-y-3">
         <h2 className="eyebrow">Departments</h2>

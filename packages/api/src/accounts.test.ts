@@ -134,6 +134,54 @@ describe("sign in", () => {
   });
 });
 
+describe("deleting a client", () => {
+  it("needs the current login password, and follows password changes and resets", async () => {
+    const b = await signUp("Kit", "kit@k.test", "Kit Co", "first password");
+    const add = async (name: string) => (await b.call<{ client: { id: string } }>("/api/v1/clients", { name, stateCode: "10" })).json.client.id;
+    const del = (id: string, password: string) => b.call<{ error?: string }>(`/api/v1/clients/${id}/delete`, { password });
+    const names = async () => (await b.call<{ clients: { name: string }[] }>("/api/v1/clients")).json.clients.map((c) => c.name);
+    const one = await add("One");
+    const two = await add("Two");
+    const quote = await b.call<{ document: { id: string } }>("/api/v1/finance/documents", { kind: "quote", clientId: one, issueDate: "2026-12-01", lines: [{ description: "Work", quantity: 1, unitPrice: 1000, taxRate: 0 }] });
+    await b.call(`/api/v1/finance/documents/${quote.json.document.id}/issue`, { email: false });
+    expect((await b.call(`/api/v1/clients/${one}/deletion`)).json).toMatchObject({ issued: 0, quotes: 1 });
+
+    expect((await b.call(`/api/v1/clients/${one}/delete`, {})).status).toBe(400);
+    expect((await del(one, "not my password")).json.error).toBe("That password isn't right.");
+    expect(await names()).toContain("One");
+    expect((await del(one, "first password")).status).toBe(200);
+    expect(await names()).toEqual(["Two"]);
+    expect((await b.call(`/api/v1/finance/documents/${quote.json.document.id}`)).status).toBe(404);
+
+    // After changing the login password, only the new one works.
+    expect((await b.call("/auth/local/password", { current: "first password", password: "second password" })).status).toBe(200);
+    expect((await del(two, "first password")).status).toBe(400);
+    expect((await del(two, "second password")).status).toBe(200);
+
+    // The same after a "forgot password" reset.
+    const three = await add("Three");
+    await b.call("/auth/local/forgot", { email: "kit@k.test" });
+    expect((await b.call("/auth/local/reset", { token: tokenIn(linkIn("kit@k.test")), password: "third password" })).status).toBe(200);
+    if ((await b.call("/api/v1/me")).status === 401) await b.call("/auth/local/sign-in", { email: "kit@k.test", password: "third password" });
+    expect((await del(three, "second password")).status).toBe(400);
+    expect((await del(three, "third password")).status).toBe(200);
+    expect(await names()).toEqual([]);
+  });
+
+  it("keeps clients with issued invoices, and pauses after repeated wrong passwords", async () => {
+    const b = await signUp("Lou", "lou@l.test", "Lou Co", "right password");
+    const id = (await b.call<{ client: { id: string } }>("/api/v1/clients", { name: "Billed", stateCode: "10" })).json.client.id;
+    await b.call("/api/v1/finance/settings", { legalName: "Lou Co" }, "PATCH");
+    const inv = await b.call<{ document: { id: string } }>("/api/v1/finance/documents", { kind: "invoice", clientId: id, issueDate: "2026-12-01", lines: [{ description: "Work", quantity: 1, unitPrice: 1000, taxRate: 0 }] });
+    expect((await b.call(`/api/v1/finance/documents/${inv.json.document.id}/issue`, { email: false })).status).toBe(200);
+    expect((await b.call(`/api/v1/clients/${id}/delete`, { password: "right password" })).status).toBe(409);
+    expect((await b.call(`/api/v1/finance/documents/${inv.json.document.id}`)).status).toBe(200);
+
+    for (let i = 0; i < 5; i++) expect((await b.call(`/api/v1/clients/${id}/delete`, { password: `wrong ${i}` })).status).toBe(400);
+    expect((await b.call(`/api/v1/clients/${id}/delete`, { password: "right password" })).status).toBe(429);
+  });
+});
+
 describe("password reset", () => {
   it("sets a new password from the emailed link, lifts the pause and ends other sessions", async () => {
     const old = await signUp("Dee", "dee@d.test", "Dee Co", "first password");
@@ -276,8 +324,17 @@ describe("new joiners", () => {
     expect(mail.text).toContain("Role: Designer");
     expect(mail.text).toContain("Your manager: Hema HR");
 
+    // Roles ticked for the email in Roles & access come first when they join.
+    const all = (await owner.call<{ roles: { id: string; name: string }[] }>("/api/v1/roles")).json.roles;
+    const ticked = all.filter((r) => r.name === "HR" || r.name === "Accounts").map((r) => r.id);
+    expect((await owner.call("/api/v1/access/pending", { email: "nikhil@joiners.test", roleIds: ticked }, "PUT")).status).toBe(200);
+
     const nikhil = browser();
     expect((await nikhil.call("/auth/local/invitation/accept", { token: tokenIn(inv.json.link), name: "Nikhil New", password: "nikhil's password" })).status).toBe(200);
+
+    expect((await nikhil.call<{ org: { roleName: string } }>("/api/v1/me")).json.org.roleName).toBe("Accounts, HR");
+    const joined = (await owner.call<{ members: { id: string; email: string }[] }>("/api/v1/access")).json.members.find((m) => m.email === "nikhil@joiners.test")!;
+    await owner.call(`/api/v1/access/${joined.id}`, { roleIds: all.filter((r) => r.name === "Designer").map((r) => r.id) }, "PATCH");
 
     // Linked to the HR record at once, and told about the steps that were waiting.
     const { json: emp } = await owner.call<{ employee: { userId: string | null; signIn: string } }>(`/api/v1/employees/${employeeId}`);

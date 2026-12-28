@@ -1,0 +1,1 @@
+ALTER TABLE "org_settings" ADD COLUMN "project_lead_ids" jsonb DEFAULT '[]'::jsonb NOT NULL;

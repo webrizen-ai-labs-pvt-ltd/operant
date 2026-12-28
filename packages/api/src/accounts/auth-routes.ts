@@ -1,4 +1,4 @@
-import { uuidv7 } from "@operant/core";
+import { uuidv7, type Viewer } from "@operant/core";
 import { invitations, localSessions, localTokens, localUsers, members } from "@operant/db";
 import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { type Context, Hono } from "hono";
@@ -66,6 +66,25 @@ async function checkPassword(deps: ApiDeps, user: Account, password: string) {
   if (user.disabledAt) throw new HTTPException(403, { message: "This account has been turned off." });
   if (user.failedLogins || user.lockedUntil) {
     await deps.db.update(localUsers).set({ failedLogins: 0, lockedUntil: null }).where(eq(localUsers.id, user.id));
+  }
+}
+
+/**
+ * Ask for the login password again before something that can't be undone. It's checked against the
+ * account itself, never a copy, so a changed or reset password counts at once. Wrong attempts count
+ * towards the same pause as signing in. People who sign in with Webrizen have no password here.
+ */
+export async function confirmPassword(deps: ApiDeps, viewer: Viewer, password: string) {
+  if (viewer.auth !== "local") {
+    throw new HTTPException(403, { message: "You sign in with Webrizen, so Operant can't check your password." });
+  }
+  const [user] = await deps.db.select().from(localUsers).where(eq(localUsers.id, viewer.userId)).limit(1);
+  if (!user) throw new HTTPException(403, { message: "Your account couldn't be checked. Sign in again and retry." });
+  try {
+    await checkPassword(deps, user, password);
+  } catch (err) {
+    if (err instanceof HTTPException && err.status === 401) throw new HTTPException(400, { message: "That password isn't right." });
+    throw err;
   }
 }
 

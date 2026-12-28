@@ -2,13 +2,16 @@ import { can, INDIAN_STATES, isValidGstin, stateOfGstin } from "@operant/core";
 import { Avatar, Badge, Button, Card, cn, Dialog, DialogContent, EmptyState, Field, Input, Select, Skeleton, Textarea } from "@operant/ui";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { ArrowLeft, Building2, FilePlus2, FileText, Mail, Pencil, Phone, Plus, Search, Trash2 } from "lucide-react";
-import { useDeferredValue, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useDeferredValue, useRef, useState } from "react";
+import { toast } from "sonner";
 import { PageHeader } from "../../components/app-shell.tsx";
 import { Thread } from "../../components/collab/thread.tsx";
-import { api, type Me } from "../../lib/api.ts";
+import { api, errorText, type Me } from "../../lib/api.ts";
 import { type ClientInfo, compactMoney, type DocRow, FINANCE_KEYS, money, useClient, useClients, useDocs } from "../../lib/finance.ts";
 import { todayLocal } from "../work/task-bits.tsx";
-import { formatDate, useApiMutation } from "../../lib/people.ts";
+import { formatDate, plural, useApiMutation } from "../../lib/people.ts";
+import { PasswordInput } from "../sign-in.tsx";
 import { FinanceBody, StatusPill } from "./layout.tsx";
 import { displayStatus } from "../../lib/finance.ts";
 import { useCrumb } from "../../lib/breadcrumbs.ts";
@@ -153,7 +156,7 @@ export function ClientDialog({
               </Select>
             </Field>
           ) : null}
-          <Field label="Payment terms" hint="Days to pay; blank uses your default">
+          <Field label="Payment terms" hint="Due date for payment will be printed on invoice accordingly.">
             <Input type="number" min={0} max={365} value={f.paymentTermsDays} onChange={(e) => set("paymentTermsDays", e.target.value)} placeholder="15" />
           </Field>
           <Field label="Billing email" error={errors.email} hint="Invoices and reminders go here">
@@ -360,6 +363,106 @@ function SentQuotesCard({ clientId, clientName, canCreate }: { clientId: string;
   );
 }
 
+/**
+ * Deleting a client for good, confirmed with the person's login password (the server checks it against
+ * their account). Clients with issued invoices can only be archived: those are tax records.
+ */
+function DeleteClientDialog({ me, client, onClose, onArchive }: { me: Me; client: { id: string; name: string }; onClose: () => void; onArchive?: () => void }) {
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const passwordRef = useRef<HTMLInputElement>(null);
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const local = me.user.auth === "local";
+  const { data: what, error: loadError } = useQuery({
+    queryKey: ["client-deletion", client.id],
+    queryFn: () => api<{ issued: number; quotes: number; drafts: number; retainers: number; projects: number }>(`clients/${client.id}/deletion`),
+    staleTime: 0,
+  });
+  const remove = useMutation({
+    mutationFn: () => api(`clients/${client.id}/delete`, { method: "POST", body: JSON.stringify({ password }) }),
+    onSuccess: async () => {
+      toast.success(`${client.name} was deleted`);
+      // Leave the page before refreshing, so it doesn't look for the client that's gone.
+      await navigate({ to: "/clients" });
+      for (const k of [...FINANCE_KEYS, "projects", "home"]) void qc.invalidateQueries({ queryKey: [k] });
+    },
+    onError: (e) => {
+      setError(errorText(e));
+      setPassword("");
+      passwordRef.current?.focus();
+    },
+  });
+
+  const blocked = Boolean(what?.issued);
+  const ready = Boolean(what) && !blocked && local;
+  const goes = what
+    ? [what.quotes && plural(what.quotes, "quote"), what.drafts && plural(what.drafts, "draft invoice"), what.retainers && plural(what.retainers, "retainer")].filter(Boolean)
+    : [];
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent
+        title={`Delete ${client.name}?`}
+        icon={Trash2}
+        iconColor="error"
+        initialFocus={passwordRef}
+        className="w-[min(480px,calc(100vw-32px))]"
+        footer={
+          <>
+            <Button type="button" variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+            {ready ? (
+              <Button type="submit" form="delete-client-form" variant="danger" disabled={!password || remove.isPending}>
+                {remove.isPending ? "Deleting…" : "Delete client"}
+              </Button>
+            ) : onArchive && what ? (
+              <Button type="button" variant="primary" onClick={() => (onClose(), onArchive())}>
+                Archive instead
+              </Button>
+            ) : null}
+          </>
+        }
+      >
+        {loadError ? (
+          <p className="text-sm text-error-primary">{errorText(loadError)}</p>
+        ) : !what ? (
+          <Skeleton className="h-24" />
+        ) : blocked ? (
+          <p className="text-sm text-tertiary">
+            {client.name} has {plural(what.issued, "issued invoice or credit note", "issued invoices and credit notes")}. Those are tax records and have to be kept, so this client
+            can't be deleted. Archiving hides them from your client list and keeps the invoices.
+          </p>
+        ) : !local ? (
+          <p className="text-sm text-tertiary">
+            Deleting a client needs your login password, and you sign in with Webrizen, which never shares it with Operant. Someone who signs in with an email and password can
+            delete this client, or you can archive it.
+          </p>
+        ) : (
+          <form
+            id="delete-client-form"
+            className="space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setError(null);
+              if (password) remove.mutate();
+            }}
+          >
+            <p className="text-sm text-tertiary">
+              This can't be undone. Their details, contacts and notes are deleted{goes.length ? `, along with ${goes.join(", ")}` : ""}.
+              {what.projects ? ` ${plural(what.projects, "project")} will be kept, without a client.` : ""}
+            </p>
+            <Field label="Your login password" error={error ?? undefined} hint="The password you sign in to Operant with.">
+              <PasswordInput ref={passwordRef} value={password} onChange={(e) => (setPassword(e.target.value), setError(null))} autoComplete="current-password" autoFocus />
+            </Field>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function ClientPage({ me }: { me: Me }) {
   const { id } = useParams({ strict: false }) as { id: string };
   const navigate = useNavigate();
@@ -367,6 +470,7 @@ export function ClientPage({ me }: { me: Me }) {
   useCrumb(data?.client.name);
   const { data: docs } = useDocs({ clientId: id });
   const [editing, setEditing] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const archive = useApiMutation(() => api(`clients/${id}`, { method: "PATCH", body: JSON.stringify({ archived: true }) }), {
     invalidate: FINANCE_KEYS,
     success: "Client archived",
@@ -481,9 +585,15 @@ export function ClientPage({ me }: { me: Me }) {
               Archive client
             </Button>
           ) : null}
+          {can(me.org.permissions, "client", "delete") ? (
+            <Button variant="ghost" className="w-full text-error-primary" onClick={() => setDeleting(true)}>
+              <Trash2 /> Delete client
+            </Button>
+          ) : null}
         </div>
       </div>
       {editing ? <ClientDialog open onOpenChange={setEditing} client={cl} contacts={contacts} /> : null}
+      {deleting ? <DeleteClientDialog me={me} client={cl} onClose={() => setDeleting(false)} onArchive={canEdit ? () => archive.mutate(undefined) : undefined} /> : null}
     </FinanceBody>
   );
 }

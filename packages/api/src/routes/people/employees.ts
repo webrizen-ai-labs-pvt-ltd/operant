@@ -21,7 +21,7 @@ import { audit } from "../../audit.ts";
 import type { AppEnv } from "../../context.ts";
 import { hasPermission, nextSequence, notFound, orgWorkSettings, viewerEmployee } from "../../helpers.ts";
 import { requirePermission } from "../../middleware.ts";
-import { defaultRole, ensureOrgRoles } from "../../roles.ts";
+import { addToPendingRoles, defaultRole, ensureOrgRoles } from "../../roles.ts";
 import { likePattern, validate } from "../../validate.ts";
 
 const isoDate = z.string().refine(isIsoDate, "Use a valid date (YYYY-MM-DD)");
@@ -461,6 +461,7 @@ export const employeeRoutes = new Hono<AppEnv>()
           inviter: { id: viewer.userId, name: viewer.name },
         });
         await db.update(employees).set({ invitedAt: new Date(), invitedRole: roleId }).where(eq(employees.id, e.id));
+        await addToPendingRoles(db, org.id, e.workEmail, role ?? null);
         await audit(c, "employee.invited", { type: "employee", id: e.id }, { email: e.workEmail, role: role ?? "default", via });
         return c.json({ invitedAt: new Date().toISOString(), expiresAt: result.expiresAt.toISOString(), link: result.link, emailed: result.mail.sent });
       }
@@ -468,6 +469,7 @@ export const employeeRoutes = new Hono<AppEnv>()
       if (!webrizen) throw new HTTPException(501, { message: "Webrizen invitations need you to be signed in with Webrizen." });
       // Remember the role: it applies when they first open Operant.
       await db.update(employees).set({ invitedRole: roleId }).where(eq(employees.id, e.id));
+      await addToPendingRoles(db, org.id, e.workEmail, role ?? null);
       const result = await directory!.invite({ email: e.workEmail, name: e.fullName, accessToken: accessToken! });
       if (!result.ok) {
         const status = result.code === "already_member" ? 409 : result.code === "not_allowed" || result.code === "not_a_member" ? 403 : 502;

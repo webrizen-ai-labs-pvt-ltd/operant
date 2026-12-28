@@ -157,6 +157,9 @@ describe("requests", () => {
     const d = await priya.call<{ request: { status: string; quote: { number: string; total: number } } }>(`/portal/orgs/acme/requests/${requestId}`);
     expect(d.json.request.status).toBe("quoted");
     expect(d.json.request.quote.total).toBe(250_000); // Acme isn't GST-registered here, so no GST
+    // Home lists only what's waiting on the client: this quote, not the documents still to upload.
+    const waiting = await priya.call<{ attention: { kind: string; number: string; amount: number }[] }>("/portal/orgs/acme/home");
+    expect(waiting.json.attention).toEqual([expect.objectContaining({ kind: "quote", number: d.json.request.quote.number, amount: 250_000 })]);
 
     const blocked = await priya.call<{ code: string }>(`/portal/orgs/acme/requests/${requestId}/quote/accept`, {});
     expect(blocked.status).toBe(409);
@@ -165,14 +168,21 @@ describe("requests", () => {
     expect((await priya.call("/portal/orgs/acme/billing", { legalName: "Shah Textiles Pvt Ltd", billingAddress: "Ring Road, Surat", stateCode: "24" }, "PUT")).status).toBe(200);
     expect((await priya.call(`/portal/orgs/acme/requests/${requestId}/quote/accept`, {})).status).toBe(200);
 
-    const clientId = (await t.call<{ client: { id: string } }>("fia", `/service-requests/${requestId}`)).json.client.id;
-    const p = await t.call<{ project: { id: string } }>("fia", "/projects", { name: "Shah Textiles GST", clientId });
-    expect((await t.call("fia", `/service-requests/${requestId}/project`, { projectId: p.json.project.id })).status).toBe(200);
+    // Accepting the quote starts the work: the request moves onto a new project for this client.
+    const started = (await t.call<{ client: { id: string }; request: { projectId: string | null } }>("fia", `/service-requests/${requestId}`)).json;
+    expect(started.request.projectId).toBeTruthy();
+    const p = { json: { project: { id: started.request.projectId! } } };
+    expect((await t.call<{ project: { clientId: string } }>("fia", `/projects/${p.json.project.id}`)).json.project.clientId).toBe(started.client.id);
+    // So the team can't start a second one by hand.
+    const other = await t.call<{ project: { id: string } }>("fia", "/projects", { name: "Shah Textiles GST" });
+    expect((await t.call("fia", `/service-requests/${requestId}/project`, { projectId: other.json.project.id })).status).toBe(409);
 
     await t.call("fia", "/tasks", { title: "File GSTR-1", projectId: p.json.project.id });
     await t.call("fia", "/tasks", { title: "File GSTR-3B", projectId: p.json.project.id, status: "done" });
-    const home = await priya.call<{ projects: { id: string; done: number; total: number; docsNeeded: number }[]; requests: { status: string }[] }>("/portal/orgs/acme/home");
+    const home = await priya.call<{ attention: unknown[]; projects: { id: string; done: number; total: number; docsNeeded: number }[]; requests: { status: string }[] }>("/portal/orgs/acme/home");
     expect(home.json.requests[0]!.status).toBe("started");
+    // Once accepted the quote leaves the list; the project's missing documents never join it.
+    expect(home.json.attention).toEqual([]);
     expect(home.json.projects).toEqual([expect.objectContaining({ id: p.json.project.id, done: 1, total: 2, docsNeeded: 1 })]);
     const svc = await t.call<{ services: { name: string; requests: number }[] }>("fia", "/services");
     expect(svc.json.services.find((x) => x.name === "GST returns")!.requests).toBe(1);

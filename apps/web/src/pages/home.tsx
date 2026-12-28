@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { api, type Me } from "../lib/api.ts";
+import { managesPeople } from "../lib/nav.ts";
 import { compactMoney, money, useFinanceSummary } from "../lib/finance.ts";
 import { type HomeData, useHome } from "../lib/home.ts";
 import { useApiMutation } from "../lib/people.ts";
@@ -230,7 +231,7 @@ function Metrics({ data, me }: { data: HomeData; me: Me }) {
       />,
     );
   }
-  if (enabled.has("people") && cards.length < 4) {
+  if (enabled.has("people") && cards.length < 4 && (managesPeople(me.org.permissions) || can(me.org.permissions, "leave", "read"))) {
     cards.push(
       <Metric
         key="people"
@@ -252,8 +253,8 @@ function Metrics({ data, me }: { data: HomeData; me: Me }) {
             )}
           </span>
         }
-        footer="Open directory"
-        to="/people/directory"
+        footer={managesPeople(me.org.permissions) ? "Open directory" : "See leave"}
+        to={managesPeople(me.org.permissions) ? "/people" : "/people/leave"}
       />,
     );
   }
@@ -752,7 +753,7 @@ function Activity({ data }: { data: HomeData }) {
 function setupSteps(data: HomeData) {
   return [
     { done: true, label: "Sign in with Webrizen", to: "/" },
-    { done: data.people.headcount > 1, label: "Add your team", to: "/people/directory" },
+    { done: data.people.headcount > 1, label: "Add your team", to: "/people" },
     { done: data.work.projects.length > 0, label: "Start a project", to: "/work/projects" },
     ...(data.finance ? [{ done: data.finance.monthly.some((m) => m.amount > 0) || data.finance.outstanding > 0, label: "Send an invoice", to: "/finance" }] : []),
   ];
